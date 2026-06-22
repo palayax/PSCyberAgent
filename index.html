@@ -66,12 +66,12 @@
 
     <!-- ===================== Center: pipeline + dashboard ===================== -->
     <section class="center">
-      <!-- pipeline stepper -->
+      <!-- live workflow graph -->
       <div class="panel">
-        <h2 class="phead"><span>02</span> Agentic Pipeline</h2>
-        <div id="stepper" class="stepper"></div>
+        <h2 class="phead"><span>02</span> Agentic Workflow <small>live — current stage highlighted</small> <span id="wfStatus" class="wf-status">idle</span></h2>
+        <div id="workflow" class="workflow"></div>
         <div class="iter-progress">
-          <div class="iter-label">Iteration progress</div>
+          <div class="iter-label">Stage progress (this iteration)</div>
           <div class="progressbar"><div id="iterBar" class="bar"></div></div>
           <span id="iterPct">0%</span>
         </div>
@@ -87,19 +87,17 @@
         <div class="card metric"><label>Needs Human</label><span class="big human" id="mHuman">0</span></div>
       </div>
 
-      <!-- timeline -->
+      <!-- time filter -->
       <div class="panel">
-        <h2 class="phead"><span>03</span> Timeline <small>hover to inspect · <span class="tl-hint">click to scrub the table to that instant</span></small></h2>
-        <div id="timeline" class="timeline"></div>
+        <h2 class="phead"><span>03</span> Time Filter <small>click a point or marker to scrub the Console + Findings to that instant</small></h2>
+        <div id="timefilter" class="timefilter"></div>
         <div class="tl-legend">
-          <span><i style="background:#ff3b5c"></i>Risk score</span>
-          <span><i style="background:#ffd23f"></i>Open findings</span>
-          <span><i style="background:#3ad1ff"></i>Tokens (k, right axis)</span>
-          <span style="color:var(--muted)">▲ markers:</span>
+          <span style="color:var(--muted)">● event markers:</span>
           <span><i style="background:#ffd23f"></i>found</span>
           <span><i style="background:#ff3b5c"></i>fix failed</span>
           <span><i style="background:#ff8c42"></i>drift</span>
           <span><i style="background:#b78cff"></i>revealed</span>
+          <span><i style="background:#3ad1ff"></i>reduced</span>
           <span><i style="background:#34d97b"></i>fixed</span>
         </div>
       </div>

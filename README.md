@@ -46,10 +46,14 @@ At any point the dashboard reflects:
 - **Iteration progress bar** across the inner stages
 - **Intermediate results** — findings table with severity, ATT&CK, asset, live status
 - **Errors** — transient WinRM/RPC failures surfaced and fed back into the next loop
-- **Timeline graph** — risk score, open findings, and tokens plotted over time, with
-  iteration bands and clickable event nodes (found / fix-failed / drift / revealed /
-  fixed). **Click any point or marker to scrub** the Findings table *and* the Console
-  to that exact instant; hover to inspect values.
+- **Live workflow graph** — the agentic pipeline drawn as a graph (Initialize →
+  Weaponize → Recon → Analyze → Mitigate → Apply → Re-scan → Exit) with the iteration
+  loop-back arc. The current stage pulses, completed stages are marked, the loop arc
+  shows the iteration number, and the Exit node resolves to ✓ Resolved / ⚑ Human gate
+  / ■ Halted.
+- **Time filter** — a pure time axis with iteration bands and clickable event markers
+  (found / fix-failed / drift / revealed / reduced / fixed). **Click any point or
+  marker to scrub** the Findings table *and* the Console to that exact instant.
 - **Unified Console** — one time-aware transcript of everything: weaponized toolset
   CLI + STDOUT/STDERR, the LLM request and reply, remediation script invocation and
   its output (success/failure), and agent milestones. Filter by Toolset / LLM /

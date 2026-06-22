@@ -13,7 +13,7 @@
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
   const engine = new window.PSCA_Engine();
-  let tl, elapsedTimer = null;
+  let tf, wf, elapsedTimer = null;
   let scrubT = null;          // null = live; else reconstruct state at this ts
   let sevFilter = null;       // severity filter for the table
   let consoleFilter = "all";  // all | toolset | llm | remediation | agent
@@ -52,9 +52,6 @@
   function renderModelMeta() {
     const m = D.MODELS.find((x) => x.id === $("#modelSelect").value);
     $("#modelMeta").innerHTML = `<span class="tag">ctx ${(m.ctx / 1000)}k</span><span class="tag">in $${m.in}/M</span><span class="tag">out $${m.out}/M</span><span class="tag">${m.hosting === "local" ? "🔒 local / free" : "☁ cloud"}</span>`;
-  }
-  function buildStepper() {
-    $("#stepper").innerHTML = STAGES.map((s, i) => `<div class="step" data-stage="${s.id}"><span class="sidx">${String(i).padStart(2, "0")}</span><span class="slabel">${s.label}</span></div>`).join("");
   }
 
   /* ---------------- console (unified + time-aware) ---------------- */
@@ -144,7 +141,7 @@
     renderTable(); renderConsole();
   }
   function clearScrub() {
-    scrubT = null; tl.clearSelection();
+    scrubT = null; tf.clearSelection();
     $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
     renderTable(); renderConsole();
   }
@@ -178,13 +175,6 @@
   function renderDrawerCode() { $("#drawerCode").textContent = drawerFinding.mitigation[drawerTab] || "—"; }
   function closeDrawer() { $("#drawer").classList.remove("open"); $("#overlay").classList.remove("show"); }
 
-  /* ---------------- timeline ---------------- */
-  function pushTimeline() {
-    const t = Date.now();
-    tl.push("risk", t, engine.riskScore());
-    tl.push("open", t, engine.counts().open);
-    tl.push("tokens", t, Math.round((engine.tokens.in + engine.tokens.out) / 1000));
-  }
   function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
 
   /* ---------------- engine wiring ---------------- */
@@ -192,29 +182,34 @@
     engine.on("start", () => {
       $("#statusPill").className = "status-pill running"; $("#statusText").textContent = "Running";
       $("#findBody").innerHTML = ""; $("#console").innerHTML = ""; consoleEvents = [];
-      tl.clear(); scrubT = null; sevFilter = null; $("#filterClear").hidden = true; $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
+      wf.reset(); tf.clear(); scrubT = null; sevFilter = null; $("#filterClear").hidden = true; $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
       $("#runBtn").disabled = true; $("#pauseBtn").disabled = false; $("#abortBtn").disabled = false;
-      engine.startTs = Date.now(); clearInterval(elapsedTimer);
-      elapsedTimer = setInterval(() => { $("#tsElapsed").textContent = Math.round((Date.now() - engine.startTs) / 1000) + "s"; }, 250);
+      engine.startTs = Date.now(); tf.setStart(engine.startTs); clearInterval(elapsedTimer);
+      elapsedTimer = setInterval(() => { $("#tsElapsed").textContent = Math.round((Date.now() - engine.startTs) / 1000) + "s"; tf.setNow(Date.now()); }, 250);
     });
     engine.on("console", addConsoleEvent);
     engine.on("stage", ({ stage, status }) => {
-      $$(".step").forEach((s) => { if (s.dataset.stage === stage) { s.classList.toggle("running", status === "running"); s.classList.toggle("done", status === "done"); } });
-      $("#tsStage").textContent = (STAGES.find((s) => s.id === stage) || {}).label || stage;
+      wf.setActive(stage, status);
+      const label = (STAGES.find((s) => s.id === stage) || {}).label || stage;
+      $("#tsStage").textContent = label;
+      $("#wfStatus").textContent = status === "done" ? label + " ✓" : "▶ " + label;
       const order = ["recon", "analyze", "mitigate", "apply", "rescan"]; const idx = order.indexOf(stage);
       if (idx >= 0) { const pct = Math.round(((idx + (status === "done" ? 1 : 0.5)) / order.length) * 100); $("#iterBar").style.width = pct + "%"; $("#iterPct").textContent = pct + "%"; }
     });
-    engine.on("tokens", ({ in: i, out: o, cost }) => { $("#tsTokens").textContent = `${fmt(i)} / ${fmt(o)}`; $("#tsCost").textContent = "$" + cost.toFixed(4); pushTimeline(); });
-    engine.on("iteration", ({ iter, max }) => { $("#tsIter").textContent = `${iter}/${max}`; tl.setBands(engine.iterStarts); });
+    engine.on("tokens", ({ in: i, out: o, cost }) => { $("#tsTokens").textContent = `${fmt(i)} / ${fmt(o)}`; $("#tsCost").textContent = "$" + cost.toFixed(4); });
+    engine.on("iteration", ({ iter, max }) => { $("#tsIter").textContent = `${iter}/${max}`; wf.newIteration(iter); tf.setBands(engine.iterStarts); });
     engine.on("finding-update", () => { if (scrubT == null) renderTable(); refreshMetrics(); });
-    engine.on("finding-event", ({ t, kind, label, fid }) => { if (EVENT_COLOR[kind]) tl.addMarker(t, EVENT_COLOR[kind], kind, label, fid); pushTimeline(); });
-    engine.on("rescan-done", () => { refreshMetrics(); if (scrubT == null) renderTable(); pushTimeline(); });
+    engine.on("finding-event", ({ t, kind, label, fid }) => { if (EVENT_COLOR[kind]) tf.addMarker(t, EVENT_COLOR[kind], kind, label, fid); });
+    engine.on("rescan-done", () => { refreshMetrics(); if (scrubT == null) renderTable(); });
     engine.on("paused", (p) => { $("#statusPill").className = "status-pill " + (p ? "paused" : "running"); $("#statusText").textContent = p ? "Paused" : "Running"; $("#pauseBtn").textContent = p ? "▶ Resume" : "⏸ Pause"; });
     engine.on("human-required", () => { $("#statusPill").className = "status-pill paused"; $("#statusText").textContent = "Human needed"; });
     engine.on("complete", () => {
       clearInterval(elapsedTimer); const c = engine.counts();
       $("#statusPill").className = "status-pill " + (c.open === 0 ? "done" : "paused");
       $("#statusText").textContent = c.open === 0 ? "Remediated" : (c.human ? "Human needed" : "Halted");
+      const kind = c.open === 0 ? "resolved" : (c.human ? "human" : "halted");
+      wf.finish(kind); $("#wfStatus").textContent = c.open === 0 ? "✓ resolved" : (c.human ? "⚑ human gate" : "■ halted");
+      tf.setNow(Date.now());
       $("#runBtn").disabled = false; $("#pauseBtn").disabled = true; $("#abortBtn").disabled = true;
       $("#iterBar").style.width = "100%"; $("#iterPct").textContent = "100%";
       engine.console("agent", "ok", `Session finished — iterations: ${engine.iteration}, tokens: ${fmt(engine.tokens.in + engine.tokens.out)}, est. cost $${engine.cost.toFixed(4)}.`);
@@ -227,10 +222,10 @@
     return { toolsets: $$("#toolsetList input:checked").map((i) => i.value), model: D.MODELS.find((m) => m.id === $("#modelSelect").value), maxIter: +$("#maxIter").value, redteam: $("#redteam").checked, autoapply: $("#autoapply").checked };
   }
   function init() {
-    buildToolsets(); buildModels(); buildStepper();
-    tl = new window.PSCA_Charts.Timeline("#timeline");
-    tl.addSeries("risk", "#ff3b5c", "left").addSeries("open", "#ffd23f", "left").addSeries("tokens", "#3ad1ff", "right");
-    tl.onSelect = (t, marker) => setScrub(t, marker);
+    buildToolsets(); buildModels();
+    wf = new window.PSCA_Charts.Workflow("#workflow", STAGES);
+    tf = new window.PSCA_Charts.TimeFilter("#timefilter");
+    tf.onSelect = (t, marker) => setScrub(t, marker);
     refreshMetrics(); wire();
 
     $("#maxIter").addEventListener("input", (e) => $("#maxIterOut").textContent = e.target.value);
