@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PSCyberAgent — Agentic PowerShell Cyber Workflow</title>
+  <meta name="description" content="Simulation of an agentic AI workflow that weaponizes PowerShell cyber toolsets, reasons over findings with an LLM, generates and applies mitigations in a closed loop. Org: palaya.net" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>" />
+</head>
+<body>
+  <!-- ===================== Top bar ===================== -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⚡🛡️</span>
+      <div>
+        <h1>PSCyberAgent</h1>
+        <span class="tagline">Agentic PowerShell Cyber Workflow · <b>palaya.net</b></span>
+      </div>
+    </div>
+    <div class="topstats" id="topStats">
+      <div class="tstat"><label>Stage</label><span id="tsStage">—</span></div>
+      <div class="tstat"><label>Iteration</label><span id="tsIter">0</span></div>
+      <div class="tstat"><label>Risk Score</label><span id="tsRisk" class="risk">0</span></div>
+      <div class="tstat"><label>Tokens (in/out)</label><span id="tsTokens">0 / 0</span></div>
+      <div class="tstat"><label>Est. Cost</label><span id="tsCost">$0.0000</span></div>
+      <div class="tstat"><label>Elapsed</label><span id="tsElapsed">0s</span></div>
+    </div>
+    <div class="status-pill" id="statusPill"><span class="dot"></span><span id="statusText">Idle</span></div>
+  </header>
+
+  <main class="layout">
+    <!-- ===================== Left: config ===================== -->
+    <aside class="panel config">
+      <h2 class="phead"><span>01</span> Configuration</h2>
+
+      <section class="cfg-block">
+        <h3>PowerShell Toolsets</h3>
+        <p class="hint">Select one or more. Each is wrapped with an agentic harness around its original payload.</p>
+        <div id="toolsetList" class="checklist"></div>
+      </section>
+
+      <section class="cfg-block">
+        <h3>LLM Reasoning Model</h3>
+        <p class="hint">Feeds toolset output, returns insights &amp; mitigations.</p>
+        <select id="modelSelect" class="select"></select>
+        <div id="modelMeta" class="model-meta"></div>
+      </section>
+
+      <section class="cfg-block">
+        <h3>Loop Settings</h3>
+        <label class="slider-row">Max iterations <output id="maxIterOut">5</output>
+          <input type="range" id="maxIter" min="1" max="8" value="5" />
+        </label>
+        <label class="toggle-row"><input type="checkbox" id="redteam" checked /> Generate red-team attack paths (eval)</label>
+        <label class="toggle-row"><input type="checkbox" id="autoapply" checked /> Auto-apply safe remediations</label>
+      </section>
+
+      <div class="run-controls">
+        <button id="runBtn" class="btn primary">▶ Launch Agentic Run</button>
+        <button id="pauseBtn" class="btn" disabled>⏸ Pause</button>
+        <button id="abortBtn" class="btn danger" disabled>■ Abort</button>
+      </div>
+      <p class="disclaimer">⚠️ Simulation only — synthetic data, no commands executed, no live LLM calls. Educational / lab use.</p>
+    </aside>
+
+    <!-- ===================== Center: pipeline + dashboard ===================== -->
+    <section class="center">
+      <!-- pipeline stepper -->
+      <div class="panel">
+        <h2 class="phead"><span>02</span> Agentic Pipeline</h2>
+        <div id="stepper" class="stepper"></div>
+        <div class="iter-progress">
+          <div class="iter-label">Iteration progress</div>
+          <div class="progressbar"><div id="iterBar" class="bar"></div></div>
+          <span id="iterPct">0%</span>
+        </div>
+      </div>
+
+      <!-- metric cards -->
+      <div class="cards">
+        <div class="card"><div class="card-donut" id="donut"></div>
+          <div class="card-legend" id="donutLegend"></div></div>
+        <div class="card metric"><label>Critical</label><span class="big crit" id="mCrit">0</span></div>
+        <div class="card metric"><label>High</label><span class="big high" id="mHigh">0</span></div>
+        <div class="card metric"><label>Fixed</label><span class="big fixed" id="mFixed">0</span></div>
+        <div class="card metric"><label>Needs Human</label><span class="big human" id="mHuman">0</span></div>
+      </div>
+
+      <!-- timeline -->
+      <div class="panel">
+        <h2 class="phead"><span>03</span> Timeline <small>risk score · open findings · tokens over time</small></h2>
+        <div id="timeline" class="timeline"></div>
+        <div class="tl-legend">
+          <span><i style="background:#ff3b5c"></i>Risk score</span>
+          <span><i style="background:#ffd23f"></i>Open findings</span>
+          <span><i style="background:#3ad1ff"></i>Tokens (k, right axis)</span>
+        </div>
+      </div>
+
+      <!-- findings table -->
+      <div class="panel">
+        <h2 class="phead"><span>04</span> Findings &amp; Insights <small id="findCount">0</small></h2>
+        <div class="table-wrap">
+          <table class="findings">
+            <thead><tr>
+              <th>ID</th><th>Sev</th><th>Finding</th><th>ATT&CK</th><th>Asset</th><th>Status</th><th></th>
+            </tr></thead>
+            <tbody id="findBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== Right: live console ===================== -->
+    <aside class="panel console-panel">
+      <h2 class="phead"><span>05</span> Live Agent Console</h2>
+      <div class="console-tabs">
+        <button class="ctab active" data-tab="log">Activity</button>
+        <button class="ctab" data-tab="raw">Raw Output</button>
+        <button class="ctab" data-tab="prompt">LLM Prompt</button>
+      </div>
+      <div id="console" class="console tab-pane active" data-pane="log"></div>
+      <pre id="rawPane" class="console tab-pane" data-pane="raw"></pre>
+      <pre id="promptPane" class="console tab-pane" data-pane="prompt"></pre>
+    </aside>
+  </main>
+
+  <!-- ===================== Mitigation drawer ===================== -->
+  <div id="drawer" class="drawer">
+    <div class="drawer-head">
+      <h3 id="drawerTitle">Finding</h3>
+      <button id="drawerClose" class="btn ghost">✕</button>
+    </div>
+    <div id="drawerMeta" class="drawer-meta"></div>
+    <div class="drawer-tabs" id="drawerTabs"></div>
+    <pre id="drawerCode" class="drawer-code"></pre>
+  </div>
+  <div id="overlay" class="overlay"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
