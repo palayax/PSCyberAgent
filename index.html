@@ -66,14 +66,25 @@
 
     <!-- ===================== Center: pipeline + dashboard ===================== -->
     <section class="center">
-      <!-- live workflow graph -->
+      <!-- merged workflow + timeline -->
       <div class="panel">
-        <h2 class="phead"><span>02</span> Agentic Workflow <small>live — current stage highlighted</small> <span id="wfStatus" class="wf-status">idle</span></h2>
-        <div id="workflow" class="workflow"></div>
+        <h2 class="phead"><span>02</span> Workflow &amp; Timeline <small>click a stage for its processes · click the axis to scrub</small> <span id="wfStatus" class="wf-status">idle</span></h2>
+        <div id="stageStrip" class="stage-strip"></div>
+        <div id="stageDetail" class="stage-detail"></div>
         <div class="iter-progress">
-          <div class="iter-label">Stage progress (this iteration)</div>
+          <div class="iter-label">Stage progress</div>
           <div class="progressbar"><div id="iterBar" class="bar"></div></div>
           <span id="iterPct">0%</span>
+        </div>
+        <div id="timefilter" class="timefilter"></div>
+        <div class="tl-legend">
+          <span style="color:var(--muted)">● markers:</span>
+          <span><i style="background:#ffd23f"></i>found</span>
+          <span><i style="background:#ff3b5c"></i>fix failed</span>
+          <span><i style="background:#ff8c42"></i>drift</span>
+          <span><i style="background:#b78cff"></i>revealed</span>
+          <span><i style="background:#3ad1ff"></i>reduced</span>
+          <span><i style="background:#34d97b"></i>fixed</span>
         </div>
       </div>
 
@@ -87,34 +98,30 @@
         <div class="card metric"><label>Needs Human</label><span class="big human" id="mHuman">0</span></div>
       </div>
 
-      <!-- time filter -->
-      <div class="panel">
-        <h2 class="phead"><span>03</span> Time Filter <small>click a point or marker to scrub the Console + Findings to that instant</small></h2>
-        <div id="timefilter" class="timefilter"></div>
-        <div class="tl-legend">
-          <span style="color:var(--muted)">● event markers:</span>
-          <span><i style="background:#ffd23f"></i>found</span>
-          <span><i style="background:#ff3b5c"></i>fix failed</span>
-          <span><i style="background:#ff8c42"></i>drift</span>
-          <span><i style="background:#b78cff"></i>revealed</span>
-          <span><i style="background:#3ad1ff"></i>reduced</span>
-          <span><i style="background:#34d97b"></i>fixed</span>
-        </div>
-      </div>
-
       <!-- findings table -->
       <div class="panel">
-        <h2 class="phead"><span>04</span> Findings &amp; Insights <small id="findCount">0</small>
-          <button id="filterClear" class="chip-clear" hidden>severity filter ✕</button>
-        </h2>
+        <h2 class="phead"><span>03</span> Findings &amp; Insights <small id="findCount">0</small></h2>
         <div id="scrubBanner" class="scrub-banner" hidden>
           <span>⏱ Viewing reconstructed state at <b id="scrubTime">0s</b> · <b id="scrubIter">iter 0</b> — table shows each finding's status at that instant.</span>
           <button id="scrubLive" class="btn ghost">↺ Return to live</button>
         </div>
+        <div class="filter-bar">
+          <input id="fSearch" class="f-input" placeholder="🔍 search id / finding / asset / ATT&CK" />
+          <select id="fSeverity" class="f-sel"><option value="">All severities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select>
+          <select id="fStatus" class="f-sel"><option value="">All statuses</option><option value="open">open</option><option value="triaged">triaged</option><option value="reopened">reopened</option><option value="mitigation-ready">mitigation-ready</option><option value="applied-pending">applying</option><option value="fixed">fixed</option><option value="needs-human">needs human</option></select>
+          <select id="fToolset" class="f-sel"><option value="">All toolsets</option></select>
+          <button id="fReset" class="chip-clear">reset ✕</button>
+        </div>
         <div class="table-wrap">
           <table class="findings">
             <thead><tr>
-              <th>ID</th><th>Sev</th><th>Finding</th><th>ATT&CK</th><th>Asset</th><th>Status</th><th></th>
+              <th class="sortable" data-sort="id">ID<i></i></th>
+              <th class="sortable" data-sort="severity">Sev<i></i></th>
+              <th class="sortable" data-sort="title">Finding<i></i></th>
+              <th class="sortable" data-sort="attack">ATT&CK<i></i></th>
+              <th class="sortable" data-sort="asset">Asset<i></i></th>
+              <th class="sortable" data-sort="status">Status<i></i></th>
+              <th></th>
             </tr></thead>
             <tbody id="findBody"></tbody>
           </table>

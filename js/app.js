@@ -1,10 +1,10 @@
 /* ============================================================================
  * PSCyberAgent — UI controller. Wires DOM <-> engine events.
- * - Unified, time-aware Console (toolset CLI/stdout/stderr, LLM request/reply,
- *   remediation script + output, agent milestones) with category filters.
- * - Interactive timeline whose clickable event nodes scrub BOTH the Console
- *   and the Findings table to that instant.
- * - Per-finding state history + before/after (old vs fixed) values.
+ * - Merged Workflow + Timeline: a clickable stage strip (shows each stage's
+ *   processes) above a pure time-axis scrubber.
+ * - Unified, time-aware Console; per-finding history + before/after values.
+ * - Findings table with search / severity / status / toolset filters + sortable
+ *   columns.
  * ==========================================================================*/
 (function () {
   const D = window.PSCA_DATA;
@@ -13,16 +13,23 @@
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
   const engine = new window.PSCA_Engine();
-  let tf, wf, elapsedTimer = null;
-  let scrubT = null;          // null = live; else reconstruct state at this ts
-  let sevFilter = null;       // severity filter for the table
-  let consoleFilter = "all";  // all | toolset | llm | remediation | agent
-  let consoleEvents = [];     // full timestamped transcript
+  let tf, elapsedTimer = null;
+  let scrubT = null;                 // null = live; else reconstruct at this ts
+  let consoleFilter = "all";
+  let consoleEvents = [];
+  let currentStage = "init", viewedStage = "init", pinned = false;
+
+  const filter = { search: "", severity: "", status: "", toolset: "", sortKey: "severity", sortDir: "desc", userSorted: false };
 
   const SEV_W = { Critical: 4, High: 3, Medium: 2, Low: 1 };
+  const STATUS_ORDER = ["open", "triaged", "reopened", "mitigation-ready", "applied-pending", "needs-human", "fixed"];
   const EVENT_COLOR = { discovered: "#ffd23f", fixed: "#34d97b", failed: "#ff3b5c", drift: "#ff8c42", revealed: "#b78cff", reduced: "#3ad1ff", human: "#b78cff" };
   const ICONS = { info: "›", ok: "✓", warn: "!", err: "✗", cmd: "$", find: "◆" };
   const LINE_TYPES = new Set(["info", "ok", "warn", "err", "cmd", "find"]);
+  const CHIPS = STAGES.concat([{ id: "__end", label: "Exit" }]);
+
+  function escapeHtml(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
 
   /* ---------------- config UI ---------------- */
   function buildToolsets() {
@@ -54,15 +61,56 @@
     $("#modelMeta").innerHTML = `<span class="tag">ctx ${(m.ctx / 1000)}k</span><span class="tag">in $${m.in}/M</span><span class="tag">out $${m.out}/M</span><span class="tag">${m.hosting === "local" ? "🔒 local / free" : "☁ cloud"}</span>`;
   }
 
-  /* ---------------- console (unified + time-aware) ---------------- */
-  function escapeHtml(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
-  const passesFilter = (ev) => consoleFilter === "all" || ev.kind === consoleFilter;
+  /* ---------------- stage strip (merged workflow) ---------------- */
+  function buildStageStrip() {
+    $("#stageStrip").innerHTML =
+      CHIPS.map((s) => `<button class="stage-chip${s.id === "__end" ? " sc-end" : ""}" data-stage="${s.id}"><span class="sc-dot"></span><span class="sc-label">${s.label}</span></button>`).join("") +
+      `<span class="stage-iter" id="stageIter">↻ idle</span>`;
+    $$("#stageStrip .stage-chip").forEach((c) => c.addEventListener("click", () => selectStage(c.dataset.stage)));
+    renderStageDetail();
+  }
+  function setStageActive(id, status) {
+    const c = $(`#stageStrip .stage-chip[data-stage="${id}"]`); if (!c) return;
+    if (status === "running") { c.classList.add("running"); c.classList.remove("done"); }
+    else if (status === "done") { c.classList.remove("running"); c.classList.add("done"); }
+  }
+  function stripNewIteration(n) {
+    ["recon", "analyze", "mitigate", "apply", "rescan"].forEach((id) => { const c = $(`#stageStrip .stage-chip[data-stage="${id}"]`); if (c) c.classList.remove("done", "running"); });
+    const it = $("#stageIter"); if (it) { it.textContent = `↻ iteration ${n}`; it.classList.add("pulse"); setTimeout(() => it.classList.remove("pulse"), 1200); }
+  }
+  function stripFinish(kind) {
+    const c = $(`#stageStrip .stage-chip[data-stage="__end"]`); if (!c) return;
+    c.classList.remove("resolved", "human", "halted"); c.classList.add("done", kind);
+    c.querySelector(".sc-label").textContent = kind === "resolved" ? "✓ Resolved" : kind === "human" ? "⚑ Human gate" : "■ Halted";
+  }
+  function resetStrip() {
+    $$("#stageStrip .stage-chip").forEach((c) => c.classList.remove("running", "done", "resolved", "human", "halted", "viewed"));
+    const end = $(`#stageStrip .stage-chip[data-stage="__end"] .sc-label`); if (end) end.textContent = "Exit";
+    const it = $("#stageIter"); if (it) it.textContent = "↻ idle";
+  }
+  function selectStage(id) {
+    if (pinned && viewedStage === id) { pinned = false; viewedStage = currentStage || id; }
+    else { viewedStage = id; pinned = (id !== currentStage); }
+    renderStageDetail();
+  }
+  function renderStageDetail() {
+    const id = viewedStage;
+    const procs = D.STAGE_PROCESSES[id] || [];
+    const label = id === "__end" ? "Exit / loop control" : ((STAGES.find((s) => s.id === id) || {}).label || id);
+    const running = id === currentStage && engine.running;
+    $("#stageDetail").innerHTML =
+      `<div class="sd-head">${running ? "▶ " : ""}${label} <small>${running ? "running — initiates:" : "initiates:"}</small>` +
+      `${pinned ? `<span class="sd-pin">📌 pinned — click ${label} again to follow live</span>` : ""}</div>` +
+      `<ul class="sd-list">` + procs.map((p) => `<li>${escapeHtml(p)}</li>`).join("") + `</ul>`;
+    $$("#stageStrip .stage-chip").forEach((c) => c.classList.toggle("viewed", c.dataset.stage === id));
+  }
 
+  /* ---------------- console ---------------- */
+  const passesFilter = (ev) => consoleFilter === "all" || ev.kind === consoleFilter;
   function nodeHtml(ev) {
     const ts = new Date(ev.t).toLocaleTimeString("en-GB");
-    if (LINE_TYPES.has(ev.type)) {
+    if (LINE_TYPES.has(ev.type))
       return `<div class="logline ${ev.type} k-${ev.kind}"><span class="lt">${ts}</span><span class="lv">${ICONS[ev.type] || "·"}</span><span class="lm">${escapeHtml(ev.text)}</span></div>`;
-    }
     const rel = ((ev.t - engine.startTs) / 1000).toFixed(1) + "s";
     const errCls = (ev.type === "stderr") ? " blk-err" : "";
     return `<div class="cblock blk-${ev.kind}${errCls}">
@@ -102,17 +150,39 @@
     $("#donutLegend").innerHTML = data.map((d) => `<span><i style="background:${d.color}"></i>${d.label} ${d.value}</span>`).join("");
   }
 
-  /* ---------------- findings table (live + historical) ---------------- */
+  /* ---------------- findings table (filter + sort) ---------------- */
   const statClass = (s) => "stat " + s.replace(/-/g, "");
   const statLabel = (s) => ({ open: "open", triaged: "triaged", reopened: "reopened", "mitigation-ready": "mitig.", "applied-pending": "applying", fixed: "fixed", "needs-human": "needs human" }[s] || s);
 
   function currentEntries() {
     return engine.findings.map((f) => { const h = (f.history || [])[f.history.length - 1] || {}; return { f, status: f.status, severity: f.severity, iter: h.iter, note: h.note }; });
   }
+  function applyFilters(e) {
+    if (filter.severity && e.severity !== filter.severity) return false;
+    if (filter.status && e.status !== filter.status) return false;
+    if (filter.toolset && e.f.toolset !== filter.toolset) return false;
+    if (filter.search) { const q = filter.search.toLowerCase(); if (!(`${e.f.id} ${e.f.title} ${e.f.asset} ${e.f.attack}`.toLowerCase().includes(q))) return false; }
+    return true;
+  }
+  function cmp(a, b) {
+    let av, bv;
+    switch (filter.sortKey) {
+      case "severity": av = SEV_W[a.severity] || 0; bv = SEV_W[b.severity] || 0; break;
+      case "status": av = STATUS_ORDER.indexOf(a.status); bv = STATUS_ORDER.indexOf(b.status); break;
+      case "id": av = a.f.id; bv = b.f.id; break;
+      case "title": av = a.f.title.toLowerCase(); bv = b.f.title.toLowerCase(); break;
+      case "attack": av = a.f.attack; bv = b.f.attack; break;
+      case "asset": av = a.f.asset.toLowerCase(); bv = b.f.asset.toLowerCase(); break;
+      default: av = 0; bv = 0;
+    }
+    const r = av < bv ? -1 : av > bv ? 1 : 0;
+    return filter.sortDir === "asc" ? r : -r;
+  }
   function renderTable() {
-    let entries = scrubT != null ? engine.stateAt(scrubT) : currentEntries();
-    if (sevFilter) entries = entries.filter((e) => e.severity === sevFilter);
-    entries.sort((a, b) => { const af = a.status === "fixed", bf = b.status === "fixed"; if (af !== bf) return af ? 1 : -1; return (SEV_W[b.severity] || 0) - (SEV_W[a.severity] || 0); });
+    const base = scrubT != null ? engine.stateAt(scrubT) : currentEntries();
+    let entries = base.filter(applyFilters);
+    if (filter.userSorted) entries.sort(cmp);
+    else entries.sort((a, b) => { const af = a.status === "fixed", bf = b.status === "fixed"; if (af !== bf) return af ? 1 : -1; return (SEV_W[b.severity] || 0) - (SEV_W[a.severity] || 0); });
     $("#findBody").innerHTML = entries.map((e) => `
       <tr>
         <td class="fid">${e.f.id}</td>
@@ -122,12 +192,18 @@
         <td><code style="font-size:11px;color:var(--muted)">${e.f.asset}</code></td>
         <td><span class="${statClass(e.status)}">${statLabel(e.status)}</span>${e.iter ? `<span class="iter-tag">i${e.iter}</span>` : ""}</td>
         <td><button class="linkbtn" data-fid="${e.f.id}">view</button></td>
-      </tr>`).join("");
+      </tr>`).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">no findings match the current filter</td></tr>`;
     $$("#findBody .linkbtn").forEach((b) => b.addEventListener("click", () => openDrawer(b.dataset.fid)));
-    $("#findCount").textContent = entries.length + (scrubT != null || sevFilter ? " shown" : "");
+    const filtered = entries.length !== base.length || scrubT != null;
+    $("#findCount").textContent = filtered ? `${entries.length} of ${base.length}` : `${base.length}`;
+    $$("th.sortable").forEach((th) => {
+      const active = filter.userSorted && th.dataset.sort === filter.sortKey;
+      th.classList.toggle("sorted", active);
+      const i = th.querySelector("i"); if (i) i.textContent = active ? (filter.sortDir === "asc" ? "▲" : "▼") : "";
+    });
   }
 
-  /* ---------------- scrub (couples timeline -> table + console) ---------------- */
+  /* ---------------- scrub ---------------- */
   function setScrub(t, marker) {
     scrubT = t;
     const rel = ((t - engine.startTs) / 1000).toFixed(1) + "s";
@@ -135,8 +211,7 @@
     const it = st.reduce((m, e) => Math.max(m, e.iter || 0), 0) || 1;
     $("#scrubBanner").hidden = false;
     $("#scrubTime").textContent = rel; $("#scrubIter").textContent = "iter " + it;
-    const hint = $("#consoleHint");
-    hint.hidden = false;
+    const hint = $("#consoleHint"); hint.hidden = false;
     hint.innerHTML = `⏱ transcript up to <b>${rel}</b> (iter ${it})${marker ? " — " + escapeHtml(marker.label) : ""} · <u>click to return live</u>`;
     renderTable(); renderConsole();
   }
@@ -175,29 +250,30 @@
   function renderDrawerCode() { $("#drawerCode").textContent = drawerFinding.mitigation[drawerTab] || "—"; }
   function closeDrawer() { $("#drawer").classList.remove("open"); $("#overlay").classList.remove("show"); }
 
-  function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
-
   /* ---------------- engine wiring ---------------- */
   function wire() {
     engine.on("start", () => {
       $("#statusPill").className = "status-pill running"; $("#statusText").textContent = "Running";
       $("#findBody").innerHTML = ""; $("#console").innerHTML = ""; consoleEvents = [];
-      wf.reset(); tf.clear(); scrubT = null; sevFilter = null; $("#filterClear").hidden = true; $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
+      resetStrip(); tf.clear(); scrubT = null; $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
+      currentStage = "init"; pinned = false; viewedStage = "init"; renderStageDetail();
       $("#runBtn").disabled = true; $("#pauseBtn").disabled = false; $("#abortBtn").disabled = false;
-      engine.startTs = Date.now(); tf.setStart(engine.startTs); clearInterval(elapsedTimer);
-      elapsedTimer = setInterval(() => { $("#tsElapsed").textContent = Math.round((Date.now() - engine.startTs) / 1000) + "s"; tf.setNow(Date.now()); }, 250);
+      tf.setStart(engine.startTs); clearInterval(elapsedTimer);
+      elapsedTimer = setInterval(() => { $("#tsElapsed").textContent = Math.round((engine.now() - engine.startTs) / 1000) + "s"; tf.setNow(engine.now()); }, 250);
     });
     engine.on("console", addConsoleEvent);
     engine.on("stage", ({ stage, status }) => {
-      wf.setActive(stage, status);
+      setStageActive(stage, status);
       const label = (STAGES.find((s) => s.id === stage) || {}).label || stage;
       $("#tsStage").textContent = label;
       $("#wfStatus").textContent = status === "done" ? label + " ✓" : "▶ " + label;
+      if (status === "running") currentStage = stage;
+      if (!pinned) { viewedStage = currentStage; renderStageDetail(); }
       const order = ["recon", "analyze", "mitigate", "apply", "rescan"]; const idx = order.indexOf(stage);
       if (idx >= 0) { const pct = Math.round(((idx + (status === "done" ? 1 : 0.5)) / order.length) * 100); $("#iterBar").style.width = pct + "%"; $("#iterPct").textContent = pct + "%"; }
     });
     engine.on("tokens", ({ in: i, out: o, cost }) => { $("#tsTokens").textContent = `${fmt(i)} / ${fmt(o)}`; $("#tsCost").textContent = "$" + cost.toFixed(4); });
-    engine.on("iteration", ({ iter, max }) => { $("#tsIter").textContent = `${iter}/${max}`; wf.newIteration(iter); tf.setBands(engine.iterStarts); });
+    engine.on("iteration", ({ iter, max }) => { $("#tsIter").textContent = `${iter}/${max}`; stripNewIteration(iter); tf.setBands(engine.iterStarts); });
     engine.on("finding-update", () => { if (scrubT == null) renderTable(); refreshMetrics(); });
     engine.on("finding-event", ({ t, kind, label, fid }) => { if (EVENT_COLOR[kind]) tf.addMarker(t, EVENT_COLOR[kind], kind, label, fid); });
     engine.on("rescan-done", () => { refreshMetrics(); if (scrubT == null) renderTable(); });
@@ -208,8 +284,8 @@
       $("#statusPill").className = "status-pill " + (c.open === 0 ? "done" : "paused");
       $("#statusText").textContent = c.open === 0 ? "Remediated" : (c.human ? "Human needed" : "Halted");
       const kind = c.open === 0 ? "resolved" : (c.human ? "human" : "halted");
-      wf.finish(kind); $("#wfStatus").textContent = c.open === 0 ? "✓ resolved" : (c.human ? "⚑ human gate" : "■ halted");
-      tf.setNow(Date.now());
+      stripFinish(kind); $("#wfStatus").textContent = c.open === 0 ? "✓ resolved" : (c.human ? "⚑ human gate" : "■ halted");
+      $("#tsElapsed").textContent = Math.round((engine.now() - engine.startTs) / 1000) + "s"; tf.setNow(engine.now());
       $("#runBtn").disabled = false; $("#pauseBtn").disabled = true; $("#abortBtn").disabled = true;
       $("#iterBar").style.width = "100%"; $("#iterPct").textContent = "100%";
       engine.console("agent", "ok", `Session finished — iterations: ${engine.iteration}, tokens: ${fmt(engine.tokens.in + engine.tokens.out)}, est. cost $${engine.cost.toFixed(4)}.`);
@@ -221,11 +297,13 @@
   function gatherConfig() {
     return { toolsets: $$("#toolsetList input:checked").map((i) => i.value), model: D.MODELS.find((m) => m.id === $("#modelSelect").value), maxIter: +$("#maxIter").value, redteam: $("#redteam").checked, autoapply: $("#autoapply").checked };
   }
+  function syncFilterUI() { $("#fSearch").value = filter.search; $("#fSeverity").value = filter.severity; $("#fStatus").value = filter.status; $("#fToolset").value = filter.toolset; }
+
   function init() {
-    buildToolsets(); buildModels();
-    wf = new window.PSCA_Charts.Workflow("#workflow", STAGES);
+    buildToolsets(); buildModels(); buildStageStrip();
     tf = new window.PSCA_Charts.TimeFilter("#timefilter");
     tf.onSelect = (t, marker) => setScrub(t, marker);
+    $("#fToolset").innerHTML = `<option value="">All toolsets</option>` + D.TOOLSETS.map((t) => `<option value="${t.name}">${t.name}</option>`).join("");
     refreshMetrics(); wire();
 
     $("#maxIter").addEventListener("input", (e) => $("#maxIterOut").textContent = e.target.value);
@@ -238,12 +316,27 @@
     $("#overlay").addEventListener("click", closeDrawer);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 
+    // filter bar
+    $("#fSearch").addEventListener("input", (e) => { filter.search = e.target.value.trim(); renderTable(); });
+    $("#fSeverity").addEventListener("change", (e) => { filter.severity = e.target.value; renderTable(); });
+    $("#fStatus").addEventListener("change", (e) => { filter.status = e.target.value; renderTable(); });
+    $("#fToolset").addEventListener("change", (e) => { filter.toolset = e.target.value; renderTable(); });
+    $("#fReset").addEventListener("click", () => { filter.search = filter.severity = filter.status = filter.toolset = ""; filter.userSorted = false; syncFilterUI(); renderTable(); });
+
+    // sortable headers
+    $$("th.sortable").forEach((th) => th.addEventListener("click", () => {
+      const k = th.dataset.sort;
+      if (filter.userSorted && filter.sortKey === k) filter.sortDir = filter.sortDir === "asc" ? "desc" : "asc";
+      else { filter.sortKey = k; filter.sortDir = (k === "severity") ? "desc" : "asc"; }
+      filter.userSorted = true; renderTable();
+    }));
+
+    // metric cards as quick severity filters
     [["#mCrit", "Critical"], ["#mHigh", "High"]].forEach(([sel, sev]) => {
       const card = $(sel) && $(sel).closest(".card"); if (!card) return;
       card.style.cursor = "pointer";
-      card.addEventListener("click", () => { sevFilter = sevFilter === sev ? null : sev; $("#filterClear").hidden = !sevFilter; $("#filterClear").textContent = sevFilter ? `${sevFilter} filter ✕` : ""; renderTable(); });
+      card.addEventListener("click", () => { filter.severity = filter.severity === sev ? "" : sev; syncFilterUI(); renderTable(); });
     });
-    $("#filterClear").addEventListener("click", () => { sevFilter = null; $("#filterClear").hidden = true; renderTable(); });
 
     $$(".ctab").forEach((b) => b.addEventListener("click", () => {
       $$(".ctab").forEach((x) => x.classList.toggle("active", x === b));

@@ -144,37 +144,45 @@ b { color: var(--accent); }
 .card-legend { font-size: 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; justify-content: center; }
 .card-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
 
-/* ---------- workflow live graph ---------- */
+/* ---------- merged workflow stage strip ---------- */
 .wf-status { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--accent); border: 1px solid var(--line2); border-radius: 999px; padding: 2px 10px; }
-.workflow { width: 100%; height: 160px; }
-.wf-rect { fill: var(--panel2); stroke: var(--line); stroke-width: 1.2; transition: stroke .2s, fill .2s; }
-.wf-label { fill: var(--muted); font-size: 12.5px; font-family: var(--sans); font-weight: 600; transition: fill .2s; }
-.wf-dot { fill: var(--line2); transition: fill .2s; }
-.wf-edge { stroke: var(--line2); stroke-width: 1.6; }
-.wf-exit { stroke-dasharray: 4 3; }
-.wf-arrow { fill: var(--line2); }
-.wf-node.running .wf-rect { stroke: var(--accent); fill: rgba(54,224,196,.10); animation: wfpulse 1.4s ease-in-out infinite; }
-.wf-node.running .wf-label { fill: var(--accent); }
-.wf-node.running .wf-dot { fill: var(--accent); }
-.wf-node.done .wf-rect { stroke: rgba(52,217,123,.5); fill: rgba(52,217,123,.06); }
-.wf-node.done .wf-label { fill: var(--text); }
-.wf-node.done .wf-dot { fill: var(--fixed); }
-.wf-end .wf-rect { stroke-dasharray: 4 3; }
-.wf-end.resolved .wf-rect { stroke: var(--fixed); fill: rgba(52,217,123,.12); stroke-dasharray: none; }
-.wf-end.resolved .wf-label { fill: var(--fixed); }
-.wf-end.human .wf-rect { stroke: var(--human); fill: rgba(183,140,255,.12); stroke-dasharray: none; }
-.wf-end.human .wf-label { fill: var(--human); }
-.wf-end.halted .wf-rect { stroke: var(--med); stroke-dasharray: none; }
-.wf-end.halted .wf-label { fill: var(--med); }
-.wf-loop { stroke: var(--accent2); stroke-width: 1.6; stroke-dasharray: 5 4; opacity: .65; }
-.wf-loop.pulse { animation: wfdash 1.1s linear, wfglow 1.3s ease; }
-.wf-loop-label { fill: var(--accent2); font-size: 11.5px; font-family: var(--mono); opacity: .9; }
-@keyframes wfpulse { 0%,100% { filter: drop-shadow(0 0 3px rgba(54,224,196,.4)); } 50% { filter: drop-shadow(0 0 11px rgba(54,224,196,.85)); } }
-@keyframes wfdash { to { stroke-dashoffset: -36; } }
-@keyframes wfglow { 0% { stroke: #fff; opacity: 1; stroke-width: 2.4; } 100% { stroke: var(--accent2); opacity: .65; stroke-width: 1.6; } }
+.stage-strip { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
+.stage-chip { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: rgba(255,255,255,.012); color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; transition: .15s; position: relative; }
+.stage-chip:hover { border-color: var(--line2); color: var(--text); }
+.stage-chip .sc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); flex-shrink: 0; transition: .15s; }
+.stage-chip.viewed { box-shadow: 0 0 0 1px var(--accent2) inset; }
+.stage-chip.running { border-color: var(--accent); color: var(--accent); background: rgba(54,224,196,.08); animation: chippulse 1.4s ease-in-out infinite; }
+.stage-chip.running .sc-dot { background: var(--accent); }
+.stage-chip.done { border-color: rgba(52,217,123,.45); color: var(--text); }
+.stage-chip.done .sc-dot { background: var(--fixed); }
+.stage-chip.sc-end { border-style: dashed; }
+.stage-chip.resolved { border-color: var(--fixed); color: var(--fixed); background: rgba(52,217,123,.1); border-style: solid; }
+.stage-chip.human { border-color: var(--human); color: var(--human); background: rgba(183,140,255,.1); border-style: solid; }
+.stage-chip.halted { border-color: var(--med); color: var(--med); border-style: solid; }
+.stage-iter { font-family: var(--mono); font-size: 11px; color: var(--accent2); margin-left: auto; padding: 3px 10px; border: 1px solid var(--line2); border-radius: 999px; }
+.stage-iter.pulse { animation: chipglow 1.1s ease; }
+@keyframes chippulse { 0%,100% { box-shadow: 0 0 0 0 rgba(54,224,196,.0); } 50% { box-shadow: 0 0 10px rgba(54,224,196,.4); } }
+@keyframes chipglow { 0% { color: #fff; border-color: #fff; } 100% { color: var(--accent2); } }
+
+.stage-detail { border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; margin-bottom: 12px; background: rgba(0,0,0,.15); }
+.stage-detail .sd-head { font-size: 12.5px; font-weight: 600; color: var(--accent); margin-bottom: 5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stage-detail .sd-head small { color: var(--muted); font-weight: 400; }
+.stage-detail .sd-pin { font-size: 10px; color: var(--accent2); border: 1px solid var(--line2); border-radius: 999px; padding: 1px 8px; margin-left: auto; }
+.stage-detail .sd-list { margin: 0; padding-left: 18px; columns: 2; column-gap: 22px; }
+.stage-detail .sd-list li { font-size: 11.5px; color: var(--text); line-height: 1.55; break-inside: avoid; }
 
 /* ---------- time filter ---------- */
-.timeline, .timefilter { width: 100%; height: 110px; user-select: none; }
+.timeline, .timefilter { width: 100%; height: 96px; user-select: none; }
+
+/* ---------- findings filter bar + sortable headers ---------- */
+.filter-bar { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.f-input { flex: 1; min-width: 180px; padding: 7px 10px; background: var(--panel2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; font-size: 12px; }
+.f-sel { padding: 7px 9px; background: var(--panel2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; font-size: 12px; font-family: var(--mono); }
+th.sortable { cursor: pointer; white-space: nowrap; user-select: none; }
+th.sortable:hover { color: var(--text); }
+th.sortable.sorted { color: var(--accent); }
+th.sortable i { font-style: normal; font-size: 9px; margin-left: 3px; color: var(--accent); }
 .tl-legend { display: flex; gap: 18px; margin-top: 8px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
 .tl-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 .tl-hint { color: var(--accent); }

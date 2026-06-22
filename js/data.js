@@ -592,8 +592,63 @@ const HIDDEN_FINDINGS = {
   Object.values(HIDDEN_FINDINGS).forEach(apply);
 })();
 
+/* High-level processes each workflow stage initiates (shown when a stage is clicked) */
+const STAGE_PROCESSES = {
+  init: [
+    "Spin up PSCA runspace (PSVersion, ExecutionPolicy=Bypass)",
+    "Load selected toolset manifests",
+    "Resolve target forest / domain (palaya.net)",
+    "Build candidate check set (+ stage latent findings)",
+  ],
+  weaponize: [
+    "Import original toolset payload (Import-Module)",
+    "Attach agentic shims: autonomous-collect, json-emit, agent-feedback",
+    "Reference upstream payload for provenance",
+    "Register remediate + verify capabilities",
+  ],
+  recon: [
+    "Invoke weaponized toolset CLI against target",
+    "Collect AD/host data (users, ACLs, GPOs, services, certs)",
+    "Capture STDOUT / STDERR (retry transient WinRM failures)",
+    "Inject revealed / drifted findings from prior loop",
+    "Emit normalized JSON to the agent",
+  ],
+  analyze: [
+    "Craft analysis prompt from toolset output (+ prior residuals)",
+    "Send request to the selected LLM",
+    "Receive risk / finding / business-impact reply",
+    "Triage & rank findings (severity, ATT&CK technique)",
+  ],
+  mitigate: [
+    "Generate Sigma detection rules",
+    "Generate YARA rules",
+    "Generate Nuclei templates",
+    "Synthesize PowerShell remediation scripts",
+    "Map red-team attack paths (eval) + attach KB references",
+  ],
+  apply: [
+    "Invoke remediation scripts (Apply-PSCAMitigation)",
+    "Install KBs / stage patches (PSWindowsUpdate)",
+    "Deploy detections (Sigma→SIEM, YARA→EDR, Nuclei→scanner)",
+    "Open change tickets for human-gated items",
+    "Capture script output / errors for feedback",
+  ],
+  rescan: [
+    "Re-run weaponized toolsets (-VerifyOnly)",
+    "Verify each finding fixed / reduced",
+    "Detect config drift on previously-fixed controls",
+    "Queue revealed sibling findings",
+    "Feed residuals + errors into the next iteration",
+  ],
+  __end: [
+    "Evaluate stop condition (all fixed / human-gated / max iterations)",
+    "Compile session report (findings, mitigations, before/after)",
+    "Hand off residual + human-gated items to the operator",
+  ],
+};
+
 // Expose for non-module usage
 window.PSCA_DATA = {
   ORG, TOOLSETS, MODELS, SEVERITY, FINDINGS_DB, RAW_OUTPUT_SAMPLES,
-  HIDDEN_FINDINGS, FINDING_META, genMitigation,
+  HIDDEN_FINDINGS, FINDING_META, STAGE_PROCESSES, genMitigation,
 };

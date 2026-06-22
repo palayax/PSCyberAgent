@@ -43,8 +43,10 @@
       this.findings = []; this.hiddenPool = {}; this._revealQueue = [];
       this.history = []; this.iterStarts = []; this.startTs = 0;
       this._chg = 0;
+      this._pausedTotal = 0; this._pauseStart = 0;
     }
-    now() { return Date.now(); }
+    // virtual clock: excludes paused time so the timeline truly freezes on pause
+    now() { return Date.now() - this._pausedTotal - (this.paused ? (Date.now() - this._pauseStart) : 0); }
 
     /* ---------------- unified console + agent log ---------------- */
     // kind: agent | toolset | llm | remediation
@@ -71,8 +73,8 @@
       }
     }
     async gate() { while (this.paused && !this.aborted) await sleep(120); }
-    pause() { this.paused = true; this.log("warn", "Run paused by operator."); this.emit("paused", true); }
-    resume() { this.paused = false; this.log("info", "Run resumed."); this.emit("paused", false); }
+    pause() { if (this.paused) return; this._pauseStart = Date.now(); this.paused = true; this.log("warn", "Run paused by operator."); this.emit("paused", true); }
+    resume() { if (!this.paused) return; this._pausedTotal += Date.now() - this._pauseStart; this.paused = false; this.log("info", "Run resumed."); this.emit("paused", false); }
     abort() { this.aborted = true; this.paused = false; this.log("err", "Run aborted by operator."); }
 
     setStatus(f, status, opts = {}) {

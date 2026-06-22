@@ -1,84 +1,11 @@
 /* ============================================================================
  * PSCyberAgent — dependency-free SVG visuals
- *   Workflow  : live agentic-pipeline graph (current stage + iteration loop)
  *   TimeFilter: pure time-axis scrubber (clickable event markers, no metrics)
  *   donut     : findings severity distribution
  * ==========================================================================*/
 (function () {
   const SVGNS = "http://www.w3.org/2000/svg";
   const el = (n, a) => { const e = document.createElementNS(SVGNS, n); for (const k in (a || {})) e.setAttribute(k, a[k]); return e; };
-
-  /* ======================================================================
-   * Workflow — live pipeline graph
-   * ====================================================================*/
-  class Workflow {
-    constructor(mount, stages) {
-      this.mount = typeof mount === "string" ? document.querySelector(mount) : mount;
-      this.stages = stages; this.nodes = {};
-      this.W = 1060; this.H = 165;
-      this.svg = el("svg", { viewBox: `0 0 ${this.W} ${this.H}`, width: "100%", height: "100%", preserveAspectRatio: "xMidYMid meet" });
-      this.mount.innerHTML = ""; this.mount.appendChild(this.svg);
-      this._build();
-    }
-    _build() {
-      const defs = el("defs");
-      const mk = el("marker", { id: "wfArrow", markerWidth: 9, markerHeight: 9, refX: 6, refY: 3, orient: "auto", markerUnits: "userSpaceOnUse" });
-      mk.appendChild(el("path", { d: "M0,0 L6,3 L0,6 z", class: "wf-arrow" }));
-      defs.appendChild(mk); this.svg.appendChild(defs);
-
-      const cy = 46, w = 118, h = 40;
-      const xs = [80, 210, 340, 470, 600, 730, 860];
-      const ex = 985, ew = 110;          // end node
-      const loopY = 124;
-
-      // straight edges between consecutive stages
-      for (let i = 0; i < this.stages.length - 1; i++)
-        this.svg.appendChild(el("line", { x1: xs[i] + w / 2, y1: cy, x2: xs[i + 1] - w / 2, y2: cy, class: "wf-edge", "marker-end": "url(#wfArrow)" }));
-      // exit edge -> end node
-      this.svg.appendChild(el("line", { x1: xs[6] + w / 2, y1: cy, x2: ex - ew / 2, y2: cy, class: "wf-edge wf-exit", "marker-end": "url(#wfArrow)" }));
-
-      // loop-back arc: Re-scan -> Recon
-      this.loop = el("path", { d: `M ${xs[6]} ${cy + h / 2} C ${xs[6]} ${loopY + 18}, ${xs[2]} ${loopY + 18}, ${xs[2]} ${cy + h / 2}`, class: "wf-loop", fill: "none", "marker-end": "url(#wfArrow)" });
-      this.svg.appendChild(this.loop);
-      this.loopLabel = el("text", { x: (xs[2] + xs[6]) / 2, y: loopY + 8, class: "wf-loop-label", "text-anchor": "middle" });
-      this.loopLabel.textContent = "↻ loop until fixed / human";
-      this.svg.appendChild(this.loopLabel);
-
-      // nodes (drawn over edges)
-      this.stages.forEach((s, i) => this._node(s, xs[i], cy, w, h));
-      this._node({ id: "__end", label: "Exit" }, ex, cy, ew, h, true);
-    }
-    _node(s, x, cy, w, h, isEnd) {
-      const g = el("g", { class: "wf-node" + (isEnd ? " wf-end" : ""), "data-stage": s.id });
-      g.appendChild(el("rect", { x: x - w / 2, y: cy - h / 2, width: w, height: h, rx: 9, class: "wf-rect" }));
-      const t = el("text", { x, y: cy + 1, "text-anchor": "middle", class: "wf-label" }); t.textContent = s.label;
-      g.appendChild(t);
-      const dot = el("circle", { cx: x - w / 2 + 12, cy: cy - h / 2 + 11, r: 3.5, class: "wf-dot" });
-      g.appendChild(dot);
-      this.svg.appendChild(g); this.nodes[s.id] = g; return g;
-    }
-    setActive(stageId, status) {
-      const g = this.nodes[stageId]; if (!g) return;
-      if (status === "running") { g.classList.add("running"); g.classList.remove("done"); }
-      else if (status === "done") { g.classList.remove("running"); g.classList.add("done"); }
-    }
-    newIteration(n) {
-      ["recon", "analyze", "mitigate", "apply", "rescan"].forEach((id) => { const g = this.nodes[id]; if (g) g.classList.remove("done", "running"); });
-      this.loopLabel.textContent = `↻ iteration ${n}`;
-      this.loop.classList.add("pulse"); setTimeout(() => this.loop.classList.remove("pulse"), 1300);
-    }
-    finish(kind) {
-      Object.values(this.nodes).forEach((n) => n.classList.remove("running"));
-      const g = this.nodes.__end;
-      g.classList.remove("resolved", "human", "halted"); g.classList.add("done", kind);
-      g.querySelector(".wf-label").textContent = kind === "resolved" ? "✓ Resolved" : kind === "human" ? "⚑ Human gate" : "■ Halted";
-    }
-    reset() {
-      Object.values(this.nodes).forEach((n) => n.classList.remove("running", "done", "resolved", "human", "halted"));
-      this.nodes.__end.querySelector(".wf-label").textContent = "Exit";
-      this.loopLabel.textContent = "↻ loop until fixed / human";
-    }
-  }
 
   /* ======================================================================
    * TimeFilter — pure time scrubber with clickable event markers
@@ -213,5 +140,5 @@
     m.innerHTML = ""; m.appendChild(svg);
   }
 
-  window.PSCA_Charts = { Workflow, TimeFilter, donut };
+  window.PSCA_Charts = { TimeFilter, donut };
 })();
