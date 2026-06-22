@@ -3,11 +3,15 @@
  * Event-driven state machine that walks the weaponize -> recon -> analyze ->
  * mitigate -> apply -> re-scan loop, emitting events the UI subscribes to.
  *
- * Each finding records a full STATE HISTORY (status/severity over time) so the
- * timeline can be scrubbed to reconstruct the state of every finding at any
- * instant. Remediation behaviors model realistic dynamics: flaky fixes that
- * fail then succeed, controls that drift back (regress), phased/partial fixes,
- * patch+reboot, human gates, and fixes that reveal new findings.
+ * Emits a single unified, timestamped CONSOLE stream covering every activity:
+ * toolset CLI invocation + STDOUT/STDERR, LLM request/reply, remediation
+ * script invocation + output, and agent milestones. Each finding also records
+ * a full STATE HISTORY so the timeline can reconstruct the state of every
+ * finding — and the console transcript — at any instant.
+ *
+ * Remediation behaviors model realistic dynamics: flaky fixes that fail then
+ * succeed, controls that drift back (regress), phased/partial fixes, patch +
+ * reboot, human gates, and fixes that reveal new findings.
  * Pure simulation: no real commands run, no real LLM is called.
  * ==========================================================================*/
 (function () {
@@ -36,17 +40,20 @@
       this.running = false; this.aborted = false; this.paused = false;
       this.cfg = null; this.iteration = 0;
       this.tokens = { in: 0, out: 0 }; this.cost = 0;
-      this.findings = [];        // active finding instances
-      this.hiddenPool = {};      // id -> finding (not yet revealed)
-      this._revealQueue = [];    // hidden ids to inject next recon
-      this.history = [];         // per-iteration aggregate snapshots
-      this.iterStarts = [];      // timestamps of iteration boundaries
-      this.startTs = 0;
+      this.findings = []; this.hiddenPool = {}; this._revealQueue = [];
+      this.history = []; this.iterStarts = []; this.startTs = 0;
+      this._chg = 0;
     }
     now() { return Date.now(); }
 
-    /* ---------------- core helpers ---------------- */
-    log(level, msg) { this.emit("log", { ts: this.now(), level, msg, stage: this.stage, iter: this.iteration }); }
+    /* ---------------- unified console + agent log ---------------- */
+    // kind: agent | toolset | llm | remediation
+    // type: info|ok|warn|err|cmd|find|stdout|stderr|request|reply|script|output
+    console(kind, type, text, fid) {
+      this.emit("console", { t: this.now(), iter: this.iteration, stage: this.stage, kind, type, text, fid: fid || null });
+    }
+    log(level, msg) { this.console("agent", level, msg); }
+
     setStage(stage, status = "running") { this.stage = stage; this.emit("stage", { stage, status, ts: this.now() }); }
 
     addTokens(i, o) {
@@ -68,25 +75,21 @@
     resume() { this.paused = false; this.log("info", "Run resumed."); this.emit("paused", false); }
     abort() { this.aborted = true; this.paused = false; this.log("err", "Run aborted by operator."); }
 
-    // record a state transition into the finding's own timeline
     setStatus(f, status, opts = {}) {
       if (opts.severity && opts.severity !== f.severity) { f.severity = opts.severity; f.riskScore = D.SEVERITY[f.severity].weight; }
       f.status = status;
       const entry = { t: this.now(), iter: this.iteration, stage: this.stage, status, severity: f.severity, note: opts.note || "" };
       (f.history = f.history || []).push(entry);
       this.emit("finding-update", f);
-      if (opts.event) this.emit("finding-event", { t: entry.t, iter: this.iteration, fid: f.id, kind: opts.event, label: opts.note || status, severity: f.severity });
+      if (opts.event) this.emit("finding-event", { t: entry.t, iter: this.iteration, fid: f.id, kind: opts.event, label: `${f.id} ${opts.event} — ${f.title}`, severity: f.severity });
     }
 
     buildFindings() {
       const set = [];
       this.cfg.toolsets.forEach((tsId) => {
         const ts = D.TOOLSETS.find((t) => t.id === tsId);
-        (D.FINDINGS_DB[ts.findingsKey] || []).forEach((f) => {
-          set.push(this.instantiate(f, ts));
-        });
+        (D.FINDINGS_DB[ts.findingsKey] || []).forEach((f) => set.push(this.instantiate(f, ts)));
       });
-      // stage hidden findings whose owning toolset is in scope
       Object.values(D.HIDDEN_FINDINGS).forEach((hf) => {
         const meta = D.FINDING_META[hf.id] || {};
         if (this.cfg.toolsets.includes(meta.toolsetId)) {
@@ -98,7 +101,7 @@
     }
     instantiate(f, ts) {
       return Object.assign({}, f, {
-        toolset: ts.name, toolsetId: ts.id,
+        toolset: ts.name, toolsetId: ts.id, toolsetEntry: ts.entry,
         status: "open", severity: f.severity, riskScore: D.SEVERITY[f.severity].weight,
         behavior: f.behavior || (f.resolution === "kb" ? "kb" : f.resolution === "human" ? "human" : "auto"),
         attempts: 0, _discovered: false, _regressPending: false, _regressed: false, _fixIn: null,
@@ -123,6 +126,7 @@
 
       this.setStage("init");
       this.log("info", `Operator session against ${D.ORG.forest} | model=${cfg.model.name} (${cfg.model.hosting}) | toolsets=${cfg.toolsets.length}`);
+      this.console("agent", "info", `PSCyberAgent runspace initialized · PSVersion 7.4 · ExecutionPolicy Bypass · org=${D.ORG.name}`);
       await this.burnTokens(800, 200, 700);
       this.findings = this.buildFindings();
       this.log("info", `Loaded ${this.findings.length} candidate checks (+${Object.keys(this.hiddenPool).length} latent) from selected toolsets.`);
@@ -132,8 +136,11 @@
       for (const tsId of cfg.toolsets) {
         if (this.aborted) break; await this.gate();
         const ts = D.TOOLSETS.find((t) => t.id === tsId);
+        const mod = `Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")}`;
         this.log("info", `Wrapping ${ts.name} (${ts.entry}) with agentic harness…`);
-        this.emit("weaponized", { toolset: ts, module: `Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")}` });
+        this.console("toolset", "cmd", `PS> Import-Module .\\${mod}.psm1   # wraps ${ts.entry}`);
+        this.console("toolset", "stdout", `[+] ${mod} loaded\n[+] payload ref : ${ts.payloadRef}\n[+] capabilities: autonomous-collect, json-emit, agent-feedback, remediate, verify`, null);
+        this.emit("weaponized", { toolset: ts, module: mod });
         await this.burnTokens(1200, 900, 600);
       }
       this.log("ok", "Weaponized modules built: original payload refs + agentic capability shims.");
@@ -155,8 +162,7 @@
         this.snapshot();
 
         const c = this.counts();
-        const settled = (c.open === c.human) && this._revealQueue.length === 0 &&
-                        !this.findings.some((f) => f._regressPending);
+        const settled = (c.open === c.human) && this._revealQueue.length === 0 && !this.findings.some((f) => f._regressPending);
         if (settled && c.human === 0) { this.log("ok", "All findings remediated and verified. Loop complete."); stop = true; }
         else if (settled && c.human > 0) {
           this.log("warn", `Remaining ${c.human} finding(s) require human interaction (change window / Tier-0 approval). Halting loop.`);
@@ -174,17 +180,12 @@
     async stageRecon() {
       this.setStage("recon");
 
-      // inject findings revealed by fixes in the previous iteration
       while (this._revealQueue.length) {
-        const id = this._revealQueue.shift();
-        const f = this.hiddenPool[id];
-        if (!f) continue;
-        delete this.hiddenPool[id];
-        this.findings.push(f);
+        const id = this._revealQueue.shift(); const f = this.hiddenPool[id];
+        if (!f) continue; delete this.hiddenPool[id]; this.findings.push(f);
         this.log("warn", `New attack surface uncovered post-remediation: ${f.id} ${f.title}`);
         this.setStatus(f, "open", { note: `revealed after ${f.reveals || "prior"} remediation`, event: "revealed" });
       }
-      // config drift: previously-fixed controls that reverted
       this.findings.forEach((f) => {
         if (f._regressPending) {
           f._regressPending = false; f._regressed = true;
@@ -197,14 +198,15 @@
       for (const tsId of this.cfg.toolsets) {
         if (this.aborted) return; await this.gate();
         const ts = D.TOOLSETS.find((t) => t.id === tsId);
-        this.log("cmd", `> Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")} -Target ${D.ORG.forest} -Collect All`);
+        const mod = `Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")}`;
+        this.console("toolset", "cmd", `PS> ${mod} -Target ${D.ORG.forest} -Collect All -OutputFormat JSON`);
         await sleep(rnd(220, 460) / this.cfg.model.speed);
         if (Math.random() < 0.15) {
-          this.log("err", `[${ts.name}] WinRM timeout on a remote host — retrying with -SessionOption SkipCACheck…`);
+          this.console("toolset", "stderr", `${mod} : [WinRM] Connecting to remote server WS12-APP failed: operation timed out.\n    + CategoryInfo: OpenError: (WS12-APP:String) [], PSRemotingTransportException\nRetrying with -SessionOption (SkipCACheck, SkipCNCheck)…`);
           this.emit("error-event", { stage: "recon", toolset: ts.name, msg: "WinRM timeout (auto-retried)" });
           await sleep(220);
         }
-        this.emit("raw-output", { toolset: ts.id, text: D.RAW_OUTPUT_SAMPLES[ts.findingsKey] || "" });
+        this.console("toolset", "stdout", D.RAW_OUTPUT_SAMPLES[ts.findingsKey] || "(no output)", null);
       }
       const open = this.findings.filter((f) => f.status === "open" || f.status === "reopened");
       this.log("ok", `Recon complete — ${open.length} open data points collected.`);
@@ -217,18 +219,19 @@
       const open = this.findings.filter((f) => f.status === "open" || f.status === "reopened");
       const inTok = 2400 + open.length * 320 + (this.iteration > 1 ? 1600 : 0);
       const outTok = 900 + open.length * 240;
-      this.emit("prompt", this.craftPrompt(open));
+
+      this.console("llm", "request", this.craftPrompt(open));
       await this.burnTokens(inTok, outTok, 1300);
+      this.console("llm", "reply", this.craftReply(open));
+
       for (const f of open) {
         if (this.aborted) return; await this.gate();
-        const fresh = !f._discovered;
-        f._discovered = true;
+        const fresh = !f._discovered; f._discovered = true;
         this.setStatus(f, "triaged", { note: fresh ? "discovered & triaged by LLM" : "re-triaged after failed/drift", event: fresh ? "discovered" : "" });
-        if (fresh) this.emit("insight", f);
         this.log("find", `[${f.severity}] ${f.id} ${f.title} — ${f.attack} @ ${f.asset}`);
-        await sleep(rnd(80, 170));
+        await sleep(rnd(70, 150));
       }
-      this.log("ok", `LLM returned ${open.length} actionable insights (risk score ${this.riskScore()}).`);
+      this.log("ok", `LLM returned ${open.length} actionable insights (risk score ${this.riskScore()}). Tokens this call ≈ ${inTok}/${outTok} in/out.`);
       this.setStage("analyze", "done");
     }
 
@@ -253,42 +256,50 @@
       for (const f of todo) {
         if (this.aborted) return; await this.gate();
         f.attempts++;
-        this.log("cmd", `> Apply-PSCAMitigation -Finding ${f.id}  # ${f.behavior.toUpperCase()} (attempt ${f.attempts})`);
-        await sleep(rnd(140, 300));
+        this.console("remediation", "cmd", `PS> Apply-PSCAMitigation -Finding ${f.id} -Behavior ${f.behavior} -Attempt ${f.attempts}`);
+        this.console("remediation", "script", f.mitigation.remediation, f.id);
+        await sleep(rnd(150, 320));
 
         switch (f.behavior) {
           case "human":
+            this.console("remediation", "output", `[HOLD] auto-apply blocked. Opened change request CHG-${1000 + this._chg++} (approver: Tier-0 / CAB). Not executed.`, f.id);
             this.setStatus(f, "needs-human", { note: "auto-apply blocked — change ticket opened", event: "human" });
             this.log("warn", `  ${f.id} requires human approval — opening change ticket, not auto-applied.`);
             break;
           case "flaky":
             if (f.attempts === 1) {
+              this.console("remediation", "stderr", `icacls : The process cannot access the file because it is being used by another process. (ERROR_SHARING_VIOLATION 32)\nApply-PSCAMitigation : remediation FAILED for ${f.id} — target locked. Scheduling elevated retry next loop.`, f.id);
               this.setStatus(f, "reopened", { note: "apply FAILED — target locked / access denied; will retry next loop", event: "failed" });
-              this.log("err", `  Apply-PSCAMitigation failed for ${f.id}: target in use (ERROR_SHARING_VIOLATION). Scheduling elevated retry.`);
               this.emit("error-event", { stage: "apply", toolset: f.toolset, msg: `${f.id} apply failed (locked) — retry queued` });
             } else {
+              this.console("remediation", "output", `Stop-Service: target released. processed 1 service. icacls: Successfully processed 1 files.\nValidation: PASS.`, f.id);
               this.scheduleFix(f, "  retry succeeded — stopped/locked resource released, remediation applied.");
             }
             break;
           case "kb":
+            this.console("remediation", "output", `Get-WindowsUpdate: ${f.mitigation.kb} downloaded (1/1). Install-WindowsUpdate: staged. RebootRequired = True (deferred to maintenance window).`, f.id);
             this.setStatus(f, "applied-pending", { note: `installing ${f.mitigation.kb} — reboot pending` });
-            f._fixIn = this.iteration + 1; // verified after reboot, next loop
+            f._fixIn = this.iteration + 1;
             this.log("info", `  Staging ${f.mitigation.kb} via PSWindowsUpdate — verification deferred to next loop (reboot pending).`);
             break;
           case "regress":
             if (!f._origSeverity) f._origSeverity = f.severity;
+            this.console("remediation", "output", `Set-*: applied. ${f._regressed ? "GPO link disabled (drift source removed). " : ""}Validation: PASS.`, f.id);
             this.scheduleFix(f, "  remediation applied" + (f._regressed ? " — drift source (GPO link) disabled this time." : "."));
-            if (!f._regressed) f._willDrift = true; // will revert before next recon
+            if (!f._regressed) f._willDrift = true;
             break;
           case "partial":
+            this.console("remediation", "output", `Phase ${4 - SEVS.indexOf(f.severity)} control applied. Residual risk present — scheduling tighter control next loop.`, f.id);
             this.setStatus(f, "applied-pending", { note: "phased control applied — residual risk, refine next loop" });
             f._fixIn = this.iteration;
             this.log("info", `  Partial/phased control applied for ${f.id} — residual risk remains, will tighten next loop.`);
             break;
           case "reveals":
+            this.console("remediation", "output", `Set-CATemplate: applied. Validation: PASS. Queuing deeper enumeration to confirm no sibling template exposure.`, f.id);
             this.scheduleFix(f, "  remediation applied — deeper enumeration scheduled to confirm no sibling exposure.");
             break;
-          default: // auto
+          default:
+            this.console("remediation", "output", `Apply-PSCAMitigation: control applied. Validation: PASS. Detections deployed (Sigma->SIEM, YARA->EDR, Nuclei->scanner).`, f.id);
             this.scheduleFix(f, `  ${f.id} remediation applied successfully.`);
         }
         this.emit("apply-rules", { finding: f.id, sigma: true, yara: true, nuclei: true });
@@ -299,33 +310,38 @@
 
     scheduleFix(f, msg) {
       this.setStatus(f, "applied-pending", { note: "remediation applied — awaiting verification" });
-      f._fixIn = this.iteration;
-      this.log("ok", msg);
+      f._fixIn = this.iteration; this.log("ok", msg);
     }
 
     async stageRescan() {
       this.setStage("rescan");
       this.log("info", "Re-running weaponized toolsets to verify remediation…");
-      for (const tsId of this.cfg.toolsets) { if (this.aborted) return; await this.gate(); await sleep(rnd(120, 260) / this.cfg.model.speed); }
+      for (const tsId of this.cfg.toolsets) {
+        if (this.aborted) return; await this.gate();
+        const ts = D.TOOLSETS.find((t) => t.id === tsId);
+        this.console("toolset", "cmd", `PS> Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")} -Target ${D.ORG.forest} -VerifyOnly`);
+        await sleep(rnd(120, 260) / this.cfg.model.speed);
+      }
 
       this.findings.forEach((f) => {
         if (f.status !== "applied-pending" || f._fixIn !== this.iteration) return;
-
         if (f.behavior === "partial" && f.severity !== "Low") {
-          const i = SEVS.indexOf(f.severity);
-          const next = SEVS[Math.min(i + 1, 3)];
+          const next = SEVS[Math.min(SEVS.indexOf(f.severity) + 1, 3)];
           this.setStatus(f, "reopened", { severity: next, note: `verified reduced — now ${next}, continue hardening`, event: "reduced" });
+          this.console("toolset", "stdout", `[verify] ${f.id}: residual risk — severity reduced to ${next}.`, f.id);
           this.log("info", `  ${f.id} verified reduced -> ${next}.`);
         } else if (f.behavior === "regress" && f._willDrift) {
           f._willDrift = false; f._regressPending = true;
           this.setStatus(f, "fixed", { note: "verified fixed (temporarily — drift expected)", event: "fixed" });
+          this.console("toolset", "stdout", `[verify] ${f.id}: PASS (note: source GPO still linked — watch for drift).`, f.id);
           this.log("ok", `  ${f.id} verified FIXED (watch for config drift).`);
         } else if (f.behavior === "reveals") {
           this.setStatus(f, "fixed", { note: "verified fixed", event: "fixed" });
+          this.console("toolset", "stdout", `[verify] ${f.id}: PASS. Sibling-template enumeration flagged a candidate for next loop.`, f.id);
           if (f.reveals) { this._revealQueue.push(f.reveals); this.log("warn", `  ${f.id} fixed — agent flags a possible sibling misconfig to enumerate next loop.`); }
-          else this.log("ok", `  ${f.id} verified FIXED.`);
         } else {
           this.setStatus(f, "fixed", { note: "verified fixed", event: "fixed" });
+          this.console("toolset", "stdout", `[verify] ${f.id}: PASS — finding no longer present.`, f.id);
           this.log("ok", `  ${f.id} verified FIXED.`);
         }
         f._fixIn = null;
@@ -338,27 +354,33 @@
     }
 
     craftPrompt(open) {
-      const sample = open.slice(0, 3).map((f) => `- ${f.id} ${f.title} (${f.attack}) @ ${f.asset}${f.attempts ? "  [retry: " + (f.history.slice(-2)[0] || {}).note + "]" : ""}`).join("\n");
-      return `SYSTEM: You are PSCyberAgent, an autonomous AD security remediation agent for ${D.ORG.name}.
-Operating on toolset output below. For each finding return: risk rating, business impact,
-a PowerShell remediation, Sigma+YARA+Nuclei detections, and a red-team attack path (eval only).
-${this.iteration > 1 ? "Prior loop residuals + apply errors are included — refine accordingly.\n" : ""}
-USER: Toolset findings (${open.length} open):
-${sample}${open.length > 3 ? `\n  …and ${open.length - 3} more` : ""}
+      const sample = open.slice(0, 4).map((f) => `  - ${f.id} ${f.title} (${f.attack}) @ ${f.asset}${f.attempts ? "  [prior: " + ((f.history.slice(-2)[0] || {}).note || "") + "]" : ""}`).join("\n");
+      return `[POST /v1/messages]  model=${this.cfg.model.name}  max_tokens=4096  temperature=0.2
 
-Return actionable JSON keyed by finding id.`;
+SYSTEM: You are PSCyberAgent, an autonomous AD security remediation agent for ${D.ORG.name}.
+For each finding return JSON: { risk, business_impact, powershell_remediation, detections:{sigma,yara,nuclei}, attack_path }.
+${this.iteration > 1 ? "Prior-loop residuals and apply errors are attached — refine the remediation accordingly.\n" : ""}
+USER: Weaponized toolset output, ${open.length} open findings:
+${sample}${open.length > 4 ? `\n  …and ${open.length - 4} more (full JSON attached)` : ""}`;
+    }
+    craftReply(open) {
+      const items = open.slice(0, 3).map((f) =>
+        `  "${f.id}": {\n    "risk": "${f.severity}", "attack": "${f.attack}",\n    "finding": "${f.title}",\n    "remediation": "${(f.mitigation.remediation.split("\n")[0] || "").replace(/"/g, "'")} …",\n    "detections": ["sigma","yara","nuclei"],\n    "attack_path": "${f.mitigation.attackPath.slice(0, 70).replace(/"/g, "'")}…"\n  }`).join(",\n");
+      return `[200 OK]  stop_reason=end_turn  usage: in≈${2400 + open.length * 320}  out≈${900 + open.length * 240}
+
+{
+${items}${open.length > 3 ? `,\n  "…": "+${open.length - 3} more findings"` : ""}
+}`;
     }
 
     snapshot() {
       const c = this.counts();
       this.history.push({ iter: this.iteration, ts: this.now(), risk: this.riskScore(), open: c.open, fixed: c.fixed, tokensIn: this.tokens.in, tokensOut: this.tokens.out, cost: this.cost });
     }
-
-    // reconstruct each finding's state at an absolute timestamp (for scrubbing)
     stateAt(t) {
       return this.findings.map((f) => {
         const hist = (f.history || []).filter((h) => h.t <= t);
-        if (!hist.length) return null; // not yet discovered at time t
+        if (!hist.length) return null;
         const last = hist[hist.length - 1];
         return { f, status: last.status, severity: last.severity, note: last.note, iter: last.iter };
       }).filter(Boolean);

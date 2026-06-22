@@ -126,15 +126,16 @@
 
     <!-- ===================== Right: live console ===================== -->
     <aside class="panel console-panel">
-      <h2 class="phead"><span>05</span> Live Agent Console</h2>
+      <h2 class="phead"><span>05</span> Agent Console</h2>
       <div class="console-tabs">
-        <button class="ctab active" data-tab="log">Activity</button>
-        <button class="ctab" data-tab="raw">Raw Output</button>
-        <button class="ctab" data-tab="prompt">LLM Prompt</button>
+        <button class="ctab active" data-filter="all">Console</button>
+        <button class="ctab" data-filter="toolset">Toolset</button>
+        <button class="ctab" data-filter="llm">LLM</button>
+        <button class="ctab" data-filter="remediation">Remediation</button>
+        <button class="ctab" data-filter="agent">Agent</button>
       </div>
-      <div id="console" class="console tab-pane active" data-pane="log"></div>
-      <pre id="rawPane" class="console tab-pane" data-pane="raw"></pre>
-      <pre id="promptPane" class="console tab-pane" data-pane="prompt"></pre>
+      <div id="consoleHint" class="console-hint" hidden></div>
+      <div id="console" class="console"></div>
     </aside>
   </main>
 

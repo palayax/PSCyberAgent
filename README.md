@@ -46,11 +46,25 @@ At any point the dashboard reflects:
 - **Iteration progress bar** across the inner stages
 - **Intermediate results** — findings table with severity, ATT&CK, asset, live status
 - **Errors** — transient WinRM/RPC failures surfaced and fed back into the next loop
-- **Timeline graph** — risk score, open findings, and tokens plotted over time so you
-  can track changes and progress
+- **Timeline graph** — risk score, open findings, and tokens plotted over time, with
+  iteration bands and clickable event nodes (found / fix-failed / drift / revealed /
+  fixed). **Click any point or marker to scrub** the Findings table *and* the Console
+  to that exact instant; hover to inspect values.
+- **Unified Console** — one time-aware transcript of everything: weaponized toolset
+  CLI + STDOUT/STDERR, the LLM request and reply, remediation script invocation and
+  its output (success/failure), and agent milestones. Filter by Toolset / LLM /
+  Remediation / Agent. When you scrub the timeline, the Console shows the transcript
+  up to that moment.
 
-Click any finding's **view** to open the mitigation drawer (Sigma / YARA / Nuclei /
-PowerShell remediation / attack path).
+Click any finding's **view** to open the mitigation drawer: description, **before
+(vulnerable) vs after (applied) values**, the per-finding **state history over time**,
+and the generated artifacts (Sigma / YARA / Nuclei / PowerShell remediation / attack
+path).
+
+The agent loop models realistic dynamics: fixes that **fail then succeed on retry**,
+controls that **drift back** and get re-hardened, **phased/partial** fixes, **patch +
+reboot** deferral, **human-gated** changes, and fixes that **reveal new findings**
+(ADCS ESC1 → ESC2).
 
 ## Run locally
 

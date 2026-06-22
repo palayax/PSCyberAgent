@@ -1,7 +1,10 @@
 /* ============================================================================
  * PSCyberAgent — UI controller. Wires DOM <-> engine events.
- * Adds: interactive timeline that filters the findings table to any instant,
- * per-finding state history, and before/after (old vs fixed) values.
+ * - Unified, time-aware Console (toolset CLI/stdout/stderr, LLM request/reply,
+ *   remediation script + output, agent milestones) with category filters.
+ * - Interactive timeline whose clickable event nodes scrub BOTH the Console
+ *   and the Findings table to that instant.
+ * - Per-finding state history + before/after (old vs fixed) values.
  * ==========================================================================*/
 (function () {
   const D = window.PSCA_DATA;
@@ -11,11 +14,15 @@
 
   const engine = new window.PSCA_Engine();
   let tl, elapsedTimer = null;
-  let scrubT = null;      // null = live; otherwise reconstruct state at this ts
-  let sevFilter = null;   // null or a severity name
+  let scrubT = null;          // null = live; else reconstruct state at this ts
+  let sevFilter = null;       // severity filter for the table
+  let consoleFilter = "all";  // all | toolset | llm | remediation | agent
+  let consoleEvents = [];     // full timestamped transcript
 
   const SEV_W = { Critical: 4, High: 3, Medium: 2, Low: 1 };
   const EVENT_COLOR = { discovered: "#ffd23f", fixed: "#34d97b", failed: "#ff3b5c", drift: "#ff8c42", revealed: "#b78cff", reduced: "#3ad1ff", human: "#b78cff" };
+  const ICONS = { info: "›", ok: "✓", warn: "!", err: "✗", cmd: "$", find: "◆" };
+  const LINE_TYPES = new Set(["info", "ok", "warn", "err", "cmd", "find"]);
 
   /* ---------------- config UI ---------------- */
   function buildToolsets() {
@@ -50,16 +57,37 @@
     $("#stepper").innerHTML = STAGES.map((s, i) => `<div class="step" data-stage="${s.id}"><span class="sidx">${String(i).padStart(2, "0")}</span><span class="slabel">${s.label}</span></div>`).join("");
   }
 
-  /* ---------------- console ---------------- */
-  const ICONS = { info: "›", ok: "✓", warn: "!", err: "✗", cmd: "$", find: "◆" };
-  function pushLog({ ts, level, msg }) {
+  /* ---------------- console (unified + time-aware) ---------------- */
+  function escapeHtml(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  const passesFilter = (ev) => consoleFilter === "all" || ev.kind === consoleFilter;
+
+  function nodeHtml(ev) {
+    const ts = new Date(ev.t).toLocaleTimeString("en-GB");
+    if (LINE_TYPES.has(ev.type)) {
+      return `<div class="logline ${ev.type} k-${ev.kind}"><span class="lt">${ts}</span><span class="lv">${ICONS[ev.type] || "·"}</span><span class="lm">${escapeHtml(ev.text)}</span></div>`;
+    }
+    const rel = ((ev.t - engine.startTs) / 1000).toFixed(1) + "s";
+    const errCls = (ev.type === "stderr") ? " blk-err" : "";
+    return `<div class="cblock blk-${ev.kind}${errCls}">
+      <div class="cblock-h"><span class="cb-kind">${ev.kind.toUpperCase()}</span><span class="cb-type">▸ ${ev.type}${ev.fid ? " · " + ev.fid : ""}</span><span class="cb-t">i${ev.iter} · ${rel}</span></div>
+      <pre>${escapeHtml(ev.text)}</pre></div>`;
+  }
+  function renderConsole() {
     const c = $("#console");
-    const line = document.createElement("div");
-    line.className = "logline " + level;
-    line.innerHTML = `<span class="lt">${new Date(ts).toLocaleTimeString("en-GB")}</span><span class="lv">${ICONS[level] || "·"}</span><span class="lm"></span>`;
-    line.querySelector(".lm").textContent = msg;
-    c.appendChild(line); c.scrollTop = c.scrollHeight;
-    if (c.children.length > 600) c.removeChild(c.firstChild);
+    let evs = consoleEvents;
+    if (scrubT != null) evs = evs.filter((e) => e.t <= scrubT);
+    evs = evs.filter(passesFilter);
+    c.innerHTML = evs.map(nodeHtml).join("");
+    if (scrubT == null) c.scrollTop = c.scrollHeight;
+  }
+  function addConsoleEvent(ev) {
+    consoleEvents.push(ev);
+    if (scrubT == null && passesFilter(ev)) {
+      const c = $("#console");
+      c.insertAdjacentHTML("beforeend", nodeHtml(ev));
+      while (c.children.length > 800) c.removeChild(c.firstChild);
+      c.scrollTop = c.scrollHeight;
+    }
   }
 
   /* ---------------- metrics ---------------- */
@@ -69,10 +97,8 @@
     $("#mFixed").textContent = c.fixed; $("#mHuman").textContent = c.human;
     $("#tsRisk").textContent = engine.riskScore();
     const data = [
-      { label: "Critical", value: c.Critical, color: "#ff3b5c" },
-      { label: "High", value: c.High, color: "#ff8c42" },
-      { label: "Medium", value: c.Medium, color: "#ffd23f" },
-      { label: "Low", value: c.Low, color: "#3ad1ff" },
+      { label: "Critical", value: c.Critical, color: "#ff3b5c" }, { label: "High", value: c.High, color: "#ff8c42" },
+      { label: "Medium", value: c.Medium, color: "#ffd23f" }, { label: "Low", value: c.Low, color: "#3ad1ff" },
       { label: "Fixed", value: c.fixed, color: "#34d97b" },
     ];
     window.PSCA_Charts.donut("#donut", data);
@@ -83,23 +109,14 @@
   const statClass = (s) => "stat " + s.replace(/-/g, "");
   const statLabel = (s) => ({ open: "open", triaged: "triaged", reopened: "reopened", "mitigation-ready": "mitig.", "applied-pending": "applying", fixed: "fixed", "needs-human": "needs human" }[s] || s);
 
-  // entries: [{f, status, severity, iter, note}]
   function currentEntries() {
-    return engine.findings.map((f) => {
-      const h = (f.history || [])[f.history.length - 1] || {};
-      return { f, status: f.status, severity: f.severity, iter: h.iter, note: h.note };
-    });
+    return engine.findings.map((f) => { const h = (f.history || [])[f.history.length - 1] || {}; return { f, status: f.status, severity: f.severity, iter: h.iter, note: h.note }; });
   }
   function renderTable() {
     let entries = scrubT != null ? engine.stateAt(scrubT) : currentEntries();
     if (sevFilter) entries = entries.filter((e) => e.severity === sevFilter);
-    entries.sort((a, b) => {
-      const af = a.status === "fixed", bf = b.status === "fixed";
-      if (af !== bf) return af ? 1 : -1;
-      return (SEV_W[b.severity] || 0) - (SEV_W[a.severity] || 0);
-    });
-    const body = $("#findBody");
-    body.innerHTML = entries.map((e) => `
+    entries.sort((a, b) => { const af = a.status === "fixed", bf = b.status === "fixed"; if (af !== bf) return af ? 1 : -1; return (SEV_W[b.severity] || 0) - (SEV_W[a.severity] || 0); });
+    $("#findBody").innerHTML = entries.map((e) => `
       <tr>
         <td class="fid">${e.f.id}</td>
         <td><span class="sev ${e.severity}">${e.severity}</span></td>
@@ -113,18 +130,26 @@
     $("#findCount").textContent = entries.length + (scrubT != null || sevFilter ? " shown" : "");
   }
 
-  function setScrub(t) {
+  /* ---------------- scrub (couples timeline -> table + console) ---------------- */
+  function setScrub(t, marker) {
     scrubT = t;
-    $("#scrubBanner").hidden = false;
-    $("#scrubTime").textContent = ((t - engine.startTs) / 1000).toFixed(1) + "s";
+    const rel = ((t - engine.startTs) / 1000).toFixed(1) + "s";
     const st = engine.stateAt(t);
-    const it = st.reduce((m, e) => Math.max(m, e.iter || 0), 0);
-    $("#scrubIter").textContent = "iter " + (it || 1);
-    renderTable();
+    const it = st.reduce((m, e) => Math.max(m, e.iter || 0), 0) || 1;
+    $("#scrubBanner").hidden = false;
+    $("#scrubTime").textContent = rel; $("#scrubIter").textContent = "iter " + it;
+    const hint = $("#consoleHint");
+    hint.hidden = false;
+    hint.innerHTML = `⏱ transcript up to <b>${rel}</b> (iter ${it})${marker ? " — " + escapeHtml(marker.label) : ""} · <u>click to return live</u>`;
+    renderTable(); renderConsole();
   }
-  function clearScrub() { scrubT = null; tl.clearSelection(); $("#scrubBanner").hidden = true; renderTable(); }
+  function clearScrub() {
+    scrubT = null; tl.clearSelection();
+    $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
+    renderTable(); renderConsole();
+  }
 
-  /* ---------------- drawer (before/after + history + artifacts) ---------------- */
+  /* ---------------- drawer ---------------- */
   let drawerFinding = null, drawerTab = "remediation";
   const DTABS = [
     { id: "remediation", label: "PS Remediation" }, { id: "sigma", label: "Sigma" },
@@ -138,26 +163,13 @@
       `<span class="sev ${f.severity}">${f.severity}</span> · <span class="k">${f.toolset}</span> · ATT&CK <span class="attck">${f.attack}</span> · behavior <span class="k">${f.behavior}</span><br>
        <b>Asset:</b> ${f.asset}<br><b>Status:</b> ${statLabel(f.status)}${f.mitigation.kb ? ` · <b>Patch:</b> ${f.mitigation.kb}` : ""}<br>
        <span style="color:var(--muted)">${f.desc}</span>`;
-
     const isFixed = f.status === "fixed";
     $("#drawerDiff").innerHTML = `
-      <div class="diff-col bad">
-        <div class="diff-head">⚠ Vulnerable value (before)</div>
-        <pre>${escapeHtml(f.oldValue || "—")}</pre>
-      </div>
+      <div class="diff-col bad"><div class="diff-head">⚠ Vulnerable value (before)</div><pre>${escapeHtml(f.oldValue || "—")}</pre></div>
       <div class="diff-arrow">→</div>
-      <div class="diff-col ${isFixed ? "good" : "pending"}">
-        <div class="diff-head">${isFixed ? "✓ Applied value (after)" : "◷ Remediation target"}</div>
-        <pre>${escapeHtml(f.fixedValue || "—")}</pre>
-      </div>`;
-
+      <div class="diff-col ${isFixed ? "good" : "pending"}"><div class="diff-head">${isFixed ? "✓ Applied value (after)" : "◷ Remediation target"}</div><pre>${escapeHtml(f.fixedValue || "—")}</pre></div>`;
     $("#drawerHistory").innerHTML = (f.history || []).map((h) =>
-      `<div class="hist-item">
-         <span class="${statClass(h.status)}">${statLabel(h.status)}</span>
-         <span class="hist-t">i${h.iter} · ${((h.t - engine.startTs) / 1000).toFixed(1)}s</span>
-         ${h.note ? `<span class="hist-note">${escapeHtml(h.note)}</span>` : ""}
-       </div>`).join("") || `<span class="hist-note">no transitions recorded yet</span>`;
-
+      `<div class="hist-item"><span class="${statClass(h.status)}">${statLabel(h.status)}</span><span class="hist-t">i${h.iter} · ${((h.t - engine.startTs) / 1000).toFixed(1)}s</span>${h.note ? `<span class="hist-note">${escapeHtml(h.note)}</span>` : ""}</div>`).join("") || `<span class="hist-note">no transitions recorded yet</span>`;
     $("#drawerTabs").innerHTML = DTABS.map((t) => `<button class="dtab ${t.id === drawerTab ? "active" : ""}" data-dtab="${t.id}">${t.label}</button>`).join("");
     $$("#drawerTabs .dtab").forEach((b) => b.addEventListener("click", () => { drawerTab = b.dataset.dtab; renderDrawerCode(); $$("#drawerTabs .dtab").forEach((x) => x.classList.toggle("active", x === b)); }));
     renderDrawerCode();
@@ -165,29 +177,27 @@
   }
   function renderDrawerCode() { $("#drawerCode").textContent = drawerFinding.mitigation[drawerTab] || "—"; }
   function closeDrawer() { $("#drawer").classList.remove("open"); $("#overlay").classList.remove("show"); }
-  function escapeHtml(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
 
-  /* ---------------- timeline helpers ---------------- */
+  /* ---------------- timeline ---------------- */
   function pushTimeline() {
     const t = Date.now();
     tl.push("risk", t, engine.riskScore());
     tl.push("open", t, engine.counts().open);
     tl.push("tokens", t, Math.round((engine.tokens.in + engine.tokens.out) / 1000));
   }
-  function appendRaw(s) { const p = $("#rawPane"); p.textContent += s; p.scrollTop = p.scrollHeight; }
   function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
 
   /* ---------------- engine wiring ---------------- */
   function wire() {
     engine.on("start", () => {
       $("#statusPill").className = "status-pill running"; $("#statusText").textContent = "Running";
-      $("#findBody").innerHTML = ""; $("#console").innerHTML = ""; $("#rawPane").textContent = ""; $("#promptPane").textContent = "";
-      tl.clear(); clearScrub(); sevFilter = null; $("#filterClear").hidden = true;
+      $("#findBody").innerHTML = ""; $("#console").innerHTML = ""; consoleEvents = [];
+      tl.clear(); scrubT = null; sevFilter = null; $("#filterClear").hidden = true; $("#scrubBanner").hidden = true; $("#consoleHint").hidden = true;
       $("#runBtn").disabled = true; $("#pauseBtn").disabled = false; $("#abortBtn").disabled = false;
       engine.startTs = Date.now(); clearInterval(elapsedTimer);
       elapsedTimer = setInterval(() => { $("#tsElapsed").textContent = Math.round((Date.now() - engine.startTs) / 1000) + "s"; }, 250);
     });
-    engine.on("log", pushLog);
+    engine.on("console", addConsoleEvent);
     engine.on("stage", ({ stage, status }) => {
       $$(".step").forEach((s) => { if (s.dataset.stage === stage) { s.classList.toggle("running", status === "running"); s.classList.toggle("done", status === "done"); } });
       $("#tsStage").textContent = (STAGES.find((s) => s.id === stage) || {}).label || stage;
@@ -195,13 +205,9 @@
       if (idx >= 0) { const pct = Math.round(((idx + (status === "done" ? 1 : 0.5)) / order.length) * 100); $("#iterBar").style.width = pct + "%"; $("#iterPct").textContent = pct + "%"; }
     });
     engine.on("tokens", ({ in: i, out: o, cost }) => { $("#tsTokens").textContent = `${fmt(i)} / ${fmt(o)}`; $("#tsCost").textContent = "$" + cost.toFixed(4); pushTimeline(); });
-    engine.on("iteration", ({ iter, max, ts }) => { $("#tsIter").textContent = `${iter}/${max}`; tl.setBands(engine.iterStarts); });
-    engine.on("weaponized", ({ toolset, module }) => appendRaw(`# ${module}  ->  wraps ${toolset.entry}\n#   payload ref: ${toolset.payloadRef}\n`));
-    engine.on("raw-output", ({ text }) => appendRaw("\n" + text + "\n"));
-    engine.on("prompt", (p) => { $("#promptPane").textContent = p; });
-    engine.on("insight", () => { if (scrubT == null) renderTable(); pushTimeline(); });
+    engine.on("iteration", ({ iter, max }) => { $("#tsIter").textContent = `${iter}/${max}`; tl.setBands(engine.iterStarts); });
     engine.on("finding-update", () => { if (scrubT == null) renderTable(); refreshMetrics(); });
-    engine.on("finding-event", ({ t, kind }) => { if (EVENT_COLOR[kind]) tl.addMarker(t, EVENT_COLOR[kind], kind); pushTimeline(); });
+    engine.on("finding-event", ({ t, kind, label, fid }) => { if (EVENT_COLOR[kind]) tl.addMarker(t, EVENT_COLOR[kind], kind, label, fid); pushTimeline(); });
     engine.on("rescan-done", () => { refreshMetrics(); if (scrubT == null) renderTable(); pushTimeline(); });
     engine.on("paused", (p) => { $("#statusPill").className = "status-pill " + (p ? "paused" : "running"); $("#statusText").textContent = p ? "Paused" : "Running"; $("#pauseBtn").textContent = p ? "▶ Resume" : "⏸ Pause"; });
     engine.on("human-required", () => { $("#statusPill").className = "status-pill paused"; $("#statusText").textContent = "Human needed"; });
@@ -211,24 +217,20 @@
       $("#statusText").textContent = c.open === 0 ? "Remediated" : (c.human ? "Human needed" : "Halted");
       $("#runBtn").disabled = false; $("#pauseBtn").disabled = true; $("#abortBtn").disabled = true;
       $("#iterBar").style.width = "100%"; $("#iterPct").textContent = "100%";
-      pushLog({ ts: Date.now(), level: "ok", msg: `Session finished — iterations: ${engine.iteration}, tokens: ${fmt(engine.tokens.in + engine.tokens.out)}, est. cost $${engine.cost.toFixed(4)}.` });
+      engine.console("agent", "ok", `Session finished — iterations: ${engine.iteration}, tokens: ${fmt(engine.tokens.in + engine.tokens.out)}, est. cost $${engine.cost.toFixed(4)}.`);
       if (scrubT == null) renderTable();
     });
   }
 
   /* ---------------- controls ---------------- */
   function gatherConfig() {
-    return {
-      toolsets: $$("#toolsetList input:checked").map((i) => i.value),
-      model: D.MODELS.find((m) => m.id === $("#modelSelect").value),
-      maxIter: +$("#maxIter").value, redteam: $("#redteam").checked, autoapply: $("#autoapply").checked,
-    };
+    return { toolsets: $$("#toolsetList input:checked").map((i) => i.value), model: D.MODELS.find((m) => m.id === $("#modelSelect").value), maxIter: +$("#maxIter").value, redteam: $("#redteam").checked, autoapply: $("#autoapply").checked };
   }
   function init() {
     buildToolsets(); buildModels(); buildStepper();
     tl = new window.PSCA_Charts.Timeline("#timeline");
     tl.addSeries("risk", "#ff3b5c", "left").addSeries("open", "#ffd23f", "left").addSeries("tokens", "#3ad1ff", "right");
-    tl.onSelect = (t) => setScrub(t);
+    tl.onSelect = (t, marker) => setScrub(t, marker);
     refreshMetrics(); wire();
 
     $("#maxIter").addEventListener("input", (e) => $("#maxIterOut").textContent = e.target.value);
@@ -236,13 +238,13 @@
     $("#pauseBtn").addEventListener("click", () => engine.paused ? engine.resume() : engine.pause());
     $("#abortBtn").addEventListener("click", () => engine.abort());
     $("#scrubLive").addEventListener("click", clearScrub);
+    $("#consoleHint").addEventListener("click", clearScrub);
     $("#drawerClose").addEventListener("click", closeDrawer);
     $("#overlay").addEventListener("click", closeDrawer);
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDrawer(); } });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 
-    // severity filter via metric cards
-    [["#mCrit", "Critical"], ["#mHigh", "High"], ["#mFixed", null]].forEach(([sel, sev]) => {
-      const card = $(sel) && $(sel).closest(".card"); if (!card || sev === null) return;
+    [["#mCrit", "Critical"], ["#mHigh", "High"]].forEach(([sel, sev]) => {
+      const card = $(sel) && $(sel).closest(".card"); if (!card) return;
       card.style.cursor = "pointer";
       card.addEventListener("click", () => { sevFilter = sevFilter === sev ? null : sev; $("#filterClear").hidden = !sevFilter; $("#filterClear").textContent = sevFilter ? `${sevFilter} filter ✕` : ""; renderTable(); });
     });
@@ -250,7 +252,7 @@
 
     $$(".ctab").forEach((b) => b.addEventListener("click", () => {
       $$(".ctab").forEach((x) => x.classList.toggle("active", x === b));
-      $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === b.dataset.tab));
+      consoleFilter = b.dataset.filter; renderConsole();
     }));
   }
   document.addEventListener("DOMContentLoaded", init);

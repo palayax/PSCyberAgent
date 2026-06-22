@@ -10,7 +10,7 @@
   class Timeline {
     constructor(mount, opts) {
       this.mount = typeof mount === "string" ? document.querySelector(mount) : mount;
-      this.opts = Object.assign({ pad: 36, padTop: 16, padRight: 14, padBottom: 26 }, opts || {});
+      this.opts = Object.assign({ pad: 36, padTop: 16, padRight: 14, padBottom: 42 }, opts || {});
       this.series = {};
       this.bands = [];      // iteration boundary timestamps
       this.markers = [];    // [{t,color,kind}]
@@ -27,17 +27,26 @@
       this.tip.className = "tl-tip"; this.tip.style.display = "none";
       this.mount.appendChild(this.tip);
 
+      this._mhits = [];      // rendered marker hit-boxes {x,y,r,m}
+      this._hoverMarker = null;
+
       this.svg.addEventListener("mousemove", (e) => this._move(e));
-      this.svg.addEventListener("mouseleave", () => { this.hoverT = null; this.tip.style.display = "none"; this.render(); if (this.onHover) this.onHover(null); });
-      this.svg.addEventListener("click", (e) => { const t = this._xToT(this._mx(e)); this.selT = t; if (this.onSelect) this.onSelect(t); this.render(); });
+      this.svg.addEventListener("mouseleave", () => { this.hoverT = null; this._hoverMarker = null; this.tip.style.display = "none"; this.svg.style.cursor = "crosshair"; this.render(); if (this.onHover) this.onHover(null); });
+      this.svg.addEventListener("click", (e) => {
+        const hit = this._markerAt(this._mx(e), this._my(e));
+        const t = hit ? hit.m.t : this._xToT(this._mx(e));
+        this.selT = t; this.selMarker = hit ? hit.m : null;
+        if (this.onSelect) this.onSelect(t, hit ? hit.m : null);
+        this.render();
+      });
 
       this._ro = new ResizeObserver(() => this.render()); this._ro.observe(this.mount);
     }
     addSeries(n, color, axis = "left") { this.series[n] = { color, points: [], axis }; return this; }
     push(n, t, v) { const s = this.series[n]; if (!s) return; if (this.t0 === null) this.t0 = t; s.points.push({ t, v }); this.render(); }
     setBands(arr) { this.bands = arr.slice(); this.render(); }
-    addMarker(t, color, kind) { this.markers.push({ t, color, kind }); this.render(); }
-    clearSelection() { this.selT = null; this.render(); }
+    addMarker(t, color, kind, label, fid) { this.markers.push({ t, color, kind, label: label || kind, fid: fid || null }); this.render(); }
+    clearSelection() { this.selT = null; this.selMarker = null; this.render(); }
     clear() { for (const k in this.series) this.series[k].points = []; this.bands = []; this.markers = []; this.selT = null; this.t0 = null; this.render(); }
 
     _geo() {
@@ -49,25 +58,36 @@
       return { W, H, pad, padTop, padRight, padBottom, tMin, tMax };
     }
     _mx(e) { const r = this.svg.getBoundingClientRect(); return e.clientX - r.left; }
+    _my(e) { const r = this.svg.getBoundingClientRect(); return e.clientY - r.top; }
     _xToT(mx) { const g = this._geo(); const f = (mx - g.pad) / (g.W - g.pad - g.padRight); return g.tMin + Math.max(0, Math.min(1, f)) * (g.tMax - g.tMin); }
     _tToX(t) { const g = this._geo(); return g.pad + ((t - g.tMin) / (g.tMax - g.tMin)) * (g.W - g.pad - g.padRight); }
+    _markerAt(mx, my) {
+      let best = null, bd = 1e9;
+      for (const h of this._mhits) { const d = Math.hypot(h.x - mx, h.y - my); if (d < h.r + 4 && d < bd) { bd = d; best = h; } }
+      return best;
+    }
 
     _move(e) {
       const g = this._geo(); if (!this.t0) return;
-      this.hoverT = this._xToT(this._mx(e));
-      // nearest value per series
-      const vals = [];
-      for (const name in this.series) {
-        const pts = this.series[name].points; if (!pts.length) continue;
-        let best = pts[0];
-        for (const p of pts) if (p.t <= this.hoverT) best = p;
-        vals.push({ name, v: best.v, color: this.series[name].color });
+      const mx = this._mx(e), my = this._my(e);
+      const hit = this._markerAt(mx, my);
+      this._hoverMarker = hit ? hit.m : null;
+      this.svg.style.cursor = hit ? "pointer" : "crosshair";
+      if (hit) {
+        this.hoverT = hit.m.t;
+        this.tip.innerHTML = `<b>▲ ${((hit.m.t - this.t0) / 1000).toFixed(1)}s</b><span>${hit.m.label}</span><span style="color:#7e94ad">click to scrub here</span>`;
+      } else {
+        this.hoverT = this._xToT(mx);
+        const vals = [];
+        for (const name in this.series) {
+          const pts = this.series[name].points; if (!pts.length) continue;
+          let v = pts[0]; for (const p of pts) if (p.t <= this.hoverT) v = p;
+          vals.push({ name, v: v.v, color: this.series[name].color });
+        }
+        this.tip.innerHTML = `<b>t=${((this.hoverT - this.t0) / 1000).toFixed(1)}s</b>` + vals.map((v) => `<span><i style="background:${v.color}"></i>${v.name}: ${v.v}</span>`).join("");
       }
-      this.tip.innerHTML = `<b>t=${((this.hoverT - this.t0) / 1000).toFixed(1)}s</b>` +
-        vals.map((v) => `<span><i style="background:${v.color}"></i>${v.name}: ${v.v}</span>`).join("");
       this.tip.style.display = "block";
-      const mx = this._mx(e);
-      this.tip.style.left = Math.min(mx + 12, g.W - 130) + "px";
+      this.tip.style.left = Math.min(mx + 12, g.W - 150) + "px";
       this.tip.style.top = "10px";
       this.render();
       if (this.onHover) this.onHover(this.hoverT);
@@ -126,16 +146,10 @@
         this.svg.appendChild(el("circle", { cx: x(last.t), cy: yf(last.v), r: 3, fill: s.color }));
       }
 
-      // event markers along the baseline
-      this.markers.forEach((m) => {
-        const mx = x(m.t);
-        this.svg.appendChild(el("path", { d: `M ${mx} ${plotB + 2} l 4 7 l -8 0 z`, fill: m.color, "fill-opacity": .9 }));
-      });
-
-      // selected (clicked) scrub line — persistent
+      // selected (clicked) scrub line — persistent (drawn under markers)
       if (this.selT != null) {
         const sx = x(this.selT);
-        this.svg.appendChild(el("line", { x1: sx, y1: padTop, x2: sx, y2: plotB, stroke: "#36e0c4", "stroke-width": 1.5 }));
+        this.svg.appendChild(el("line", { x1: sx, y1: padTop, x2: sx, y2: plotB + 4, stroke: "#36e0c4", "stroke-width": 1.5 }));
         this.svg.appendChild(el("circle", { cx: sx, cy: padTop, r: 3.5, fill: "#36e0c4" }));
       }
       // hover scrub line
@@ -143,6 +157,21 @@
         const hx = x(this.hoverT);
         this.svg.appendChild(el("line", { x1: hx, y1: padTop, x2: hx, y2: plotB, stroke: "rgba(255,255,255,.35)", "stroke-dasharray": "2 2" }));
       }
+
+      // event markers on a rail just below the plot — clickable, stacked when close
+      this._mhits = [];
+      const rail = plotB + 9; const sorted = this.markers.slice().sort((a, b) => a.t - b.t);
+      let lastX = -99, stack = 0;
+      sorted.forEach((m) => {
+        const mx = x(m.t);
+        if (mx - lastX < 7) stack++; else stack = 0;
+        lastX = mx;
+        const my = rail + stack * 6.5;
+        const sel = this.selMarker === m || (this._hoverMarker === m);
+        const r = sel ? 4.5 : 3.2;
+        this.svg.appendChild(el("circle", { cx: mx, cy: my, r, fill: m.color, stroke: sel ? "#fff" : "rgba(0,0,0,.4)", "stroke-width": sel ? 1.3 : .6 }));
+        this._mhits.push({ x: mx, y: my, r, m });
+      });
     }
   }
 
