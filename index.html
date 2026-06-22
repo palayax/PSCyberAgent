@@ -89,18 +89,30 @@
 
       <!-- timeline -->
       <div class="panel">
-        <h2 class="phead"><span>03</span> Timeline <small>risk score · open findings · tokens over time</small></h2>
+        <h2 class="phead"><span>03</span> Timeline <small>hover to inspect · <span class="tl-hint">click to scrub the table to that instant</span></small></h2>
         <div id="timeline" class="timeline"></div>
         <div class="tl-legend">
           <span><i style="background:#ff3b5c"></i>Risk score</span>
           <span><i style="background:#ffd23f"></i>Open findings</span>
           <span><i style="background:#3ad1ff"></i>Tokens (k, right axis)</span>
+          <span style="color:var(--muted)">▲ markers:</span>
+          <span><i style="background:#ffd23f"></i>found</span>
+          <span><i style="background:#ff3b5c"></i>fix failed</span>
+          <span><i style="background:#ff8c42"></i>drift</span>
+          <span><i style="background:#b78cff"></i>revealed</span>
+          <span><i style="background:#34d97b"></i>fixed</span>
         </div>
       </div>
 
       <!-- findings table -->
       <div class="panel">
-        <h2 class="phead"><span>04</span> Findings &amp; Insights <small id="findCount">0</small></h2>
+        <h2 class="phead"><span>04</span> Findings &amp; Insights <small id="findCount">0</small>
+          <button id="filterClear" class="chip-clear" hidden>severity filter ✕</button>
+        </h2>
+        <div id="scrubBanner" class="scrub-banner" hidden>
+          <span>⏱ Viewing reconstructed state at <b id="scrubTime">0s</b> · <b id="scrubIter">iter 0</b> — table shows each finding's status at that instant.</span>
+          <button id="scrubLive" class="btn ghost">↺ Return to live</button>
+        </div>
         <div class="table-wrap">
           <table class="findings">
             <thead><tr>
@@ -133,6 +145,10 @@
       <button id="drawerClose" class="btn ghost">✕</button>
     </div>
     <div id="drawerMeta" class="drawer-meta"></div>
+    <div id="drawerDiff" class="drawer-diff"></div>
+    <div class="drawer-section-label">State history (over time)</div>
+    <div id="drawerHistory" class="drawer-history"></div>
+    <div class="drawer-section-label">Generated mitigation artifacts</div>
     <div class="drawer-tabs" id="drawerTabs"></div>
     <pre id="drawerCode" class="drawer-code"></pre>
   </div>

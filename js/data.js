@@ -433,6 +433,10 @@ Set-Acl "AD:$dn" $acl`,
     "PC-002": `# Disable anonymous LDAP / null sessions
 Set-ADObject "CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,$((Get-ADRootDSE).configurationNamingContext)" `+"`"+`
   -Replace @{ dSHeuristics = '0000000' }`,
+    "PEAS-006": `# Remediate ADCS ESC2 (Any Purpose EKU) revealed after ESC1 fix
+Set-CATemplate -Name 'PALAYA-Authentication' -RemoveEku '2.5.29.37.0'  # drop Any-Purpose
+Set-CATemplate -Name 'PALAYA-Authentication' -AddEku '1.3.6.1.5.5.7.3.2'  # client auth only
+Set-CATemplate -Name 'PALAYA-Authentication' -ManagerApproval $true`,
   };
   return scripts[f.id] || `# Auto-generated remediation for ${f.id} (${f.attack})
 # Target: ${f.asset}
@@ -450,6 +454,7 @@ function genAttackPath(f) {
     "PRV-002": "Rewrite TelemetrySvc binary -> restart service -> SYSTEM shell -> token theft -> domain creds.",
     "PRV-005": "Trigger Spooler RPC (RpcAddPrinterDriverEx) -> load attacker DLL as SYSTEM -> local admin.",
     "PV-001": "Add self to Domain Admins via GenericAll -> establish persistence -> forest compromise.",
+    "PEAS-006": "Abuse Any-Purpose EKU template -> issue cert valid for client auth -> PKINIT as any principal -> DA.",
   };
   return paths[f.id] || `Chain ${f.attack} on ${f.asset} -> escalate -> persist. (Red-team validation only.)`;
 }
@@ -466,8 +471,129 @@ function genMitigation(f) {
   };
 }
 
+/* ----------------------------------------------------------------------------
+ * Per-finding metadata:
+ *   behavior  — how the remediation behaves across loop iterations:
+ *      auto    : fixed on first apply
+ *      flaky   : first apply FAILS (locked/denied), succeeds a later iteration
+ *      regress : fixed, then drifts back (GPO/config re-applies), then re-fixed
+ *      partial : severity reduced first, fully fixed a later iteration
+ *      kb      : requires patch + reboot, verified a later iteration
+ *      human   : requires human approval (never auto-fixed)
+ *      reveals : auto-fixed, and fixing it uncovers a hidden finding
+ *   oldValue  — the vulnerable / misconfigured value (before)
+ *   fixedValue— the secured value the remediation script applies (after)
+ *   reveals   — id of a hidden finding uncovered once this one is fixed
+ * --------------------------------------------------------------------------*/
+const FINDING_META = {
+  "ADR-001": { behavior: "auto",
+    old:   `msDS-SupportedEncryptionTypes = 0x4 (RC4_HMAC)\n5 SPN accounts · pwdLastSet > 720 days\nsvc_sql, svc_web, svc_bkp, svc_mon, svc_etl`,
+    fixed: `msDS-SupportedEncryptionTypes = 0x18 (AES128+AES256)\nRC4 disabled · passwords rotated to 64-char gMSA` },
+  "ADR-002": { behavior: "auto",
+    old:   `userAccountControl: DONT_REQ_PREAUTH (0x400000) set\naccounts: j.doe, legacy_app`,
+    fixed: `userAccountControl: DONT_REQ_PREAUTH cleared\nKerberos pre-authentication required` },
+  "ADR-003": { behavior: "human",
+    old:   `APP07$ userAccountControl: TRUSTED_FOR_DELEGATION (0x80000)`,
+    fixed: `pending human approval — remove flag + add to Protected Users (change window)` },
+  "ADR-004": { behavior: "human",
+    old:   `krbtgt pwdLastSet = 2021-06-08 (1840 days)`,
+    fixed: `pending human approval — double krbtgt reset, 2 passes, 10h apart` },
+  "ADR-005": { behavior: "regress",
+    old:   `MinPasswordLength=6 · LockoutThreshold=0 · ComplexityEnabled=False`,
+    fixed: `MinPasswordLength=14 · LockoutThreshold=5 · ComplexityEnabled=True` },
+  "ADR-006": { behavior: "partial",
+    old:   `LAPS absent on 142 workstations · local admin pwd reuse`,
+    fixed: `LAPS deployed fleet-wide · per-host randomized 30-day rotation` },
+
+  "PEAS-001": { behavior: "reveals", reveals: "PEAS-006",
+    old:   `Template PALAYA-WebServer:\n  ENROLLEE_SUPPLIES_SUBJECT = 1\n  pkiExtendedKeyUsage = Client Authentication\n  ManagerApproval = 0`,
+    fixed: `ENROLLEE_SUPPLIES_SUBJECT = 0\nManagerApproval = 1 (CA manager sign-off)` },
+  "PEAS-002": { behavior: "kb",
+    old:   `/certsrv enrollment over HTTP · EPA = Off · relay possible`,
+    fixed: `HTTPS enforced · Extended Protection for Auth = Required (KB5014754)` },
+  "PEAS-003": { behavior: "human",
+    old:   `HelpDesk-Ops -> DS-Replication-Get-Changes-All on DC=palaya,DC=net`,
+    fixed: `pending human approval — remove replication ACE from non-Tier0 group` },
+  "PEAS-004": { behavior: "auto",
+    old:   `ACE: NT AUTHORITY\\Authenticated Users -> WriteDacl on GPO Workstation-Baseline`,
+    fixed: `WriteDacl ACE removed · GPO delegation restored to Tier-0` },
+  "PEAS-005": { behavior: "auto",
+    old:   `SYSVOL\\scripts\\map.vbs: net use ... /user:svc_map P@ssw0rd2019`,
+    fixed: `script removed from SYSVOL · svc_map password rotated` },
+  "PEAS-006": { behavior: "auto", hidden: true, toolsetId: "adpeas", findingsKey: "adpeas",
+    old:   `Template PALAYA-Authentication: EKU = Any Purpose (2.5.29.37.0)`,
+    fixed: `EKU restricted to Client Authentication · ManagerApproval = 1` },
+
+  "PRV-001": { behavior: "auto",
+    old:   `ImagePath = C:\\Program Files\\Palaya Agent\\svc.exe   (unquoted)`,
+    fixed: `ImagePath = "C:\\Program Files\\Palaya Agent\\svc.exe" (quoted)` },
+  "PRV-002": { behavior: "flaky",
+    old:   `svc.exe DACL: BUILTIN\\Users:(M)  [WRITE_DAC]`,
+    fixed: `svc.exe DACL: SYSTEM:(F) Administrators:(F) Users:(RX)` },
+  "PRV-003": { behavior: "regress",
+    old:   `HKLM & HKCU \\...\\Installer\\AlwaysInstallElevated = 1`,
+    fixed: `AlwaysInstallElevated removed (0) on HKLM & HKCU` },
+  "PRV-004": { behavior: "auto",
+    old:   `Winlogon\\DefaultPassword = "Kiosk2021!" · AutoAdminLogon = 1`,
+    fixed: `DefaultPassword removed · AutoAdminLogon = 0` },
+  "PRV-005": { behavior: "kb",
+    old:   `Spooler running · KB5005010 missing (CVE-2021-34527)`,
+    fixed: `KB5005010 installed · Spooler hardened / PackagePointAndPrint restricted` },
+  "PRV-006": { behavior: "partial",
+    old:   `Task \\Palaya\\Maint script world-writable (Everyone:M), runs as SYSTEM`,
+    fixed: `script ACL hardened (SYSTEM/Admins only) · task principal scoped` },
+
+  "PV-001": { behavior: "flaky",
+    old:   `contractor_a -> GenericAll on CN=Domain Admins`,
+    fixed: `GenericAll ACE removed · object ACL restored to baseline` },
+  "PV-002": { behavior: "human",
+    old:   `2 Domain Admins carry servicePrincipalName (kerberoastable Tier-0)`,
+    fixed: `pending human approval — move SPNs to gMSA, strip from Tier-0` },
+  "PV-003": { behavior: "auto",
+    old:   `5 enabled Tier-0 accounts · lastLogon > 180 days`,
+    fixed: `stale Tier-0 accounts disabled · moved to Disabled-Tier0 OU` },
+
+  "PU-001": { behavior: "auto",
+    old:   `%PATH% contains C:\\tools (Users:W) ahead of System32`,
+    fixed: `C:\\tools removed from machine PATH · ACL hardened` },
+  "PU-002": { behavior: "auto",
+    old:   `PalayaCache service: Users hold KEY_SET_VALUE on ImagePath`,
+    fixed: `registry ACL restored: SYSTEM/Admins write only` },
+
+  "PC-001": { behavior: "human",
+    old:   `Domain functional level = Windows2012R2`,
+    fixed: `pending human approval — raise DFL to 2016+ (forest-wide change)` },
+  "PC-002": { behavior: "auto",
+    old:   `dsHeuristics: anonymous LDAP bind allowed`,
+    fixed: `dsHeuristics = 0000000 · anonymous bind disabled` },
+  "PC-003": { behavior: "kb",
+    old:   `SMBv1 enabled on 11 member servers`,
+    fixed: `SMBv1 feature removed (KB4012598) · SMB signing enforced` },
+};
+
+/* Hidden findings — not present at first scan; injected when their trigger is fixed */
+const HIDDEN_FINDINGS = {
+  "PEAS-006": {
+    id: "PEAS-006", title: "ADCS ESC2 — Any Purpose EKU template",
+    severity: "Critical", attack: "T1649", asset: "Template: PALAYA-Authentication",
+    desc: "Uncovered after ESC1 fix: a second template grants an Any-Purpose EKU, equally abusable for DA impersonation.",
+    resolution: "auto",
+  },
+};
+
+// Merge metadata onto the canonical finding objects
+(function mergeMeta() {
+  const apply = (f) => {
+    const m = FINDING_META[f.id]; if (!m) return;
+    f.behavior = m.behavior; f.oldValue = m.old; f.fixedValue = m.fixed;
+    if (m.reveals) f.reveals = m.reveals;
+  };
+  Object.values(FINDINGS_DB).forEach((arr) => arr.forEach(apply));
+  Object.values(HIDDEN_FINDINGS).forEach(apply);
+})();
+
 // Expose for non-module usage
 window.PSCA_DATA = {
   ORG, TOOLSETS, MODELS, SEVERITY, FINDINGS_DB, RAW_OUTPUT_SAMPLES,
-  genMitigation,
+  HIDDEN_FINDINGS, FINDING_META, genMitigation,
 };
