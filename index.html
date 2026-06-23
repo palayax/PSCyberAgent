@@ -88,19 +88,10 @@
         </div>
       </div>
 
-      <!-- metric cards -->
-      <div class="cards">
-        <div class="card"><div class="card-donut" id="donut"></div>
-          <div class="card-legend" id="donutLegend"></div></div>
-        <div class="card metric"><label>Critical</label><span class="big crit" id="mCrit">0</span></div>
-        <div class="card metric"><label>High</label><span class="big high" id="mHigh">0</span></div>
-        <div class="card metric"><label>Fixed</label><span class="big fixed" id="mFixed">0</span></div>
-        <div class="card metric"><label>Needs Human</label><span class="big human" id="mHuman">0</span></div>
-      </div>
-
       <!-- findings table -->
       <div class="panel">
-        <h2 class="phead"><span>03</span> Findings &amp; Insights <small id="findCount">0</small></h2>
+        <h2 class="phead"><span>03</span> Findings &amp; Insights <small id="findCount">0</small>
+          <span id="sevSummary" class="sev-summary"></span></h2>
         <div id="scrubBanner" class="scrub-banner" hidden>
           <span>⏱ Viewing reconstructed state at <b id="scrubTime">0s</b> · <b id="scrubIter">iter 0</b> — table shows each finding's status at that instant.</span>
           <button id="scrubLive" class="btn ghost">↺ Return to live</button>
@@ -131,7 +122,10 @@
 
     <!-- ===================== Right: live console ===================== -->
     <aside class="panel console-panel">
-      <h2 class="phead"><span>05</span> Agent Console</h2>
+      <div id="consoleResize" class="console-resize" title="Drag to resize the console"></div>
+      <h2 class="phead"><span>04</span> Agent Console
+        <button id="consoleExpand" class="con-expand" title="Expand / collapse console">⤢</button>
+      </h2>
       <div class="console-tabs">
         <button class="ctab active" data-filter="all">Console</button>
         <button class="ctab" data-filter="toolset">Toolset</button>

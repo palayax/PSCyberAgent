@@ -55,7 +55,11 @@ At any point the dashboard reflects:
   **scrub** the Findings table *and* the Console to that instant. Pause truly freezes
   the timeline (virtual clock excludes paused time).
 - **Findings table** — search + severity / status / toolset filters and sortable
-  columns (ID, severity, finding, ATT&CK, asset, status).
+  columns (ID, severity, finding, ATT&CK, asset, status). A compact, clickable
+  severity summary (C / H / M / L / Fix / Hum) sits in the header and doubles as a
+  quick filter.
+- **Resizable Agent Console** — drag the left edge of the Console, or use the ⤢
+  button to cycle widths, to give the live transcript more room during a demo.
 - **Unified Console** — one time-aware transcript of everything: weaponized toolset
   CLI + STDOUT/STDERR, the LLM request and reply, remediation script invocation and
   its output (success/failure), and agent milestones. Filter by Toolset / LLM /

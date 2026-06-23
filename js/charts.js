@@ -80,7 +80,7 @@
         const x0 = this._x(bnds[i]); const x1 = i + 1 < bnds.length ? this._x(bnds[i + 1]) : W - this.pad.r;
         if (i % 2 === 1) this.svg.appendChild(el("rect", { x: x0, y: this.pad.t, width: Math.max(0, x1 - x0), height: axisY - this.pad.t, fill: "rgba(58,134,255,.05)" }));
         this.svg.appendChild(el("line", { x1: x0, y1: this.pad.t, x2: x0, y2: axisY, stroke: "rgba(58,134,255,.25)", "stroke-dasharray": "3 3" }));
-        const lab = el("text", { x: x0 + 4, y: this.pad.t + 10, fill: "rgba(120,170,255,.75)", "font-size": 9, "font-family": "monospace" });
+        const lab = el("text", { x: x0 + 5, y: this.pad.t + 11, fill: "rgba(120,170,255,.85)", "font-size": 11, "font-weight": 600, "font-family": "monospace" });
         lab.textContent = "iter " + (i + 1); this.svg.appendChild(lab);
       }
 
@@ -90,7 +90,7 @@
         const tt = this.t0 + (i / 5) * (this.t1 - this.t0);
         const x = this._x(tt);
         this.svg.appendChild(el("line", { x1: x, y1: axisY, x2: x, y2: axisY + 3, stroke: "rgba(120,160,200,.45)" }));
-        const lbl = el("text", { x, y: H - 6, fill: "rgba(150,180,210,.6)", "font-size": 9, "font-family": "monospace", "text-anchor": "middle" });
+        const lbl = el("text", { x, y: H - 5, fill: "rgba(160,190,220,.75)", "font-size": 11, "font-family": "monospace", "text-anchor": "middle" });
         lbl.textContent = ((tt - this.t0) / 1000).toFixed(0) + "s"; this.svg.appendChild(lbl);
       }
 
@@ -108,10 +108,10 @@
       let lastX = -99, stack = 0;
       sorted.forEach((m) => {
         const x = this._x(m.t);
-        if (x - lastX < 7) stack++; else stack = 0;
-        lastX = x; const y = rail - stack * 7;
+        if (x - lastX < 9) stack++; else stack = 0;
+        lastX = x; const y = rail - stack * 9;
         const sel = this.selMarker === m || this._hoverMarker === m;
-        const r = sel ? 4.6 : 3.3;
+        const r = sel ? 5.2 : 4;
         this.svg.appendChild(el("circle", { cx: x, cy: y, r, fill: m.color, stroke: sel ? "#fff" : "rgba(0,0,0,.45)", "stroke-width": sel ? 1.4 : .7 }));
         this._mhits.push({ x, y, r, m });
       });

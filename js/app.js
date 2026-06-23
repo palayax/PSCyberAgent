@@ -135,19 +135,23 @@
     }
   }
 
-  /* ---------------- metrics ---------------- */
+  /* ---------------- metrics (compact severity summary) ---------------- */
+  const SEV_PILLS = [
+    { key: "Critical", short: "C", cls: "crit", kind: "sev" },
+    { key: "High", short: "H", cls: "high", kind: "sev" },
+    { key: "Medium", short: "M", cls: "med", kind: "sev" },
+    { key: "Low", short: "L", cls: "low", kind: "sev" },
+    { key: "Fixed", short: "Fix", cls: "fixed", kind: "status", val: "fixed" },
+    { key: "Human", short: "Hum", cls: "human", kind: "status", val: "needs-human" },
+  ];
   function refreshMetrics() {
     const c = engine.counts();
-    $("#mCrit").textContent = c.Critical; $("#mHigh").textContent = c.High;
-    $("#mFixed").textContent = c.fixed; $("#mHuman").textContent = c.human;
     $("#tsRisk").textContent = engine.riskScore();
-    const data = [
-      { label: "Critical", value: c.Critical, color: "#ff3b5c" }, { label: "High", value: c.High, color: "#ff8c42" },
-      { label: "Medium", value: c.Medium, color: "#ffd23f" }, { label: "Low", value: c.Low, color: "#3ad1ff" },
-      { label: "Fixed", value: c.fixed, color: "#34d97b" },
-    ];
-    window.PSCA_Charts.donut("#donut", data);
-    $("#donutLegend").innerHTML = data.map((d) => `<span><i style="background:${d.color}"></i>${d.label} ${d.value}</span>`).join("");
+    const counts = { Critical: c.Critical, High: c.High, Medium: c.Medium, Low: c.Low, Fixed: c.fixed, Human: c.human };
+    $("#sevSummary").innerHTML = SEV_PILLS.map((p) => {
+      const active = p.kind === "sev" ? filter.severity === p.key : filter.status === p.val;
+      return `<button class="sev-pill ${p.cls}${active ? " active" : ""}" data-kind="${p.kind}" data-val="${p.kind === "sev" ? p.key : p.val}">${p.short} ${counts[p.key]}</button>`;
+    }).join("");
   }
 
   /* ---------------- findings table (filter + sort) ---------------- */
@@ -331,12 +335,23 @@
       filter.userSorted = true; renderTable();
     }));
 
-    // metric cards as quick severity filters
-    [["#mCrit", "Critical"], ["#mHigh", "High"]].forEach(([sel, sev]) => {
-      const card = $(sel) && $(sel).closest(".card"); if (!card) return;
-      card.style.cursor = "pointer";
-      card.addEventListener("click", () => { filter.severity = filter.severity === sev ? "" : sev; syncFilterUI(); renderTable(); });
+    // compact severity summary pills act as quick filters
+    $("#sevSummary").addEventListener("click", (e) => {
+      const b = e.target.closest(".sev-pill"); if (!b) return;
+      if (b.dataset.kind === "sev") filter.severity = filter.severity === b.dataset.val ? "" : b.dataset.val;
+      else filter.status = filter.status === b.dataset.val ? "" : b.dataset.val;
+      syncFilterUI(); renderTable(); refreshMetrics();
     });
+
+    // resizable / expandable console
+    const layout = $(".layout"), handle = $("#consoleResize");
+    const setConsoleW = (w) => layout.style.setProperty("--console-w", Math.max(320, Math.min(window.innerWidth * 0.75, w)) + "px");
+    let dragging = false;
+    handle.addEventListener("pointerdown", (e) => { dragging = true; handle.setPointerCapture(e.pointerId); document.body.classList.add("resizing"); e.preventDefault(); });
+    window.addEventListener("pointermove", (e) => { if (dragging) setConsoleW((window.innerWidth - 14) - e.clientX); });
+    window.addEventListener("pointerup", () => { if (dragging) { dragging = false; document.body.classList.remove("resizing"); } });
+    let expandStep = 0;
+    $("#consoleExpand").addEventListener("click", () => { expandStep = (expandStep + 1) % 3; setConsoleW([360, 620, window.innerWidth * 0.62][expandStep]); });
 
     $$(".ctab").forEach((b) => b.addEventListener("click", () => {
       $$(".ctab").forEach((x) => x.classList.toggle("active", x === b));
