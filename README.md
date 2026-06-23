@@ -24,6 +24,9 @@ The agentic loop, end to end:
    - [PowerView / PowerUp](https://github.com/PowerShellMafia/PowerSploit) — AD recon & local privesc
    - [PingCastle](https://github.com/vletoux/pingcastle) (PS wrap) — AD risk scoring
 2. **Select an LLM** — Claude Opus/Sonnet, OpenAI GPT-4o, DeepSeek-R1, Llama 3.1, Qwen (cloud + local). Token usage and cost are modeled per the chosen model's pricing.
+   - **Target & Authentication** — set IP/hostname, domain, auth method, username, password/secret, and a certificate / SSH key (paste or load a file). Secrets stay in the browser and are shown masked in the console.
+   - **Upload tools/scripts** — add your own `.ps1` / `.psm1` as selectable custom toolsets (they get synthetic static-analysis findings).
+   - **LLM Prompts** — edit the system / analysis / mitigation prompt templates; the system prompt drives the simulated LLM request.
 3. **Weaponize** — each toolset is wrapped in an agentic harness (`Invoke-PSCA-*`) around its original payload reference, adding autonomous capabilities.
 4. **Recon / Scan** — the weaponized toolset emits synthetic output full of realistic misconfigurations.
 5. **LLM Analysis** — a crafted prompt turns raw output into **actionable insights** (risk, finding, ATT&CK technique, asset).

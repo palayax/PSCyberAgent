@@ -124,11 +124,17 @@
     /* ===================== main run ===================== */
     async run(cfg) {
       this.reset(); this.cfg = cfg; this.running = true; this.startTs = this.now();
+      this.target = cfg.target || {}; this.auth = cfg.auth || {}; this.prompts = cfg.prompts || {};
+      this.forest = (this.target.domain && this.target.domain.trim()) || D.ORG.forest;
       this.emit("start", cfg);
 
       this.setStage("init");
-      this.log("info", `Operator session against ${D.ORG.forest} | model=${cfg.model.name} (${cfg.model.hosting}) | toolsets=${cfg.toolsets.length}`);
+      this.log("info", `Operator session against ${this.forest} | model=${cfg.model.name} (${cfg.model.hosting}) | toolsets=${cfg.toolsets.length}`);
       this.console("agent", "info", `PSCyberAgent runspace initialized · PSVersion 7.4 · ExecutionPolicy Bypass · org=${D.ORG.name}`);
+      const tgt = this.target.host || D.ORG.dc;
+      this.console("agent", "info", `Target ${tgt} (${this.forest}) · auth=${this.auth.method || "NTLM"} · principal=${this.auth.user ? (this.forest.split(".")[0].toUpperCase() + "\\" + this.auth.user) : "(integrated)"}`);
+      if (this.auth.hasSecret) this.console("agent", "info", "Credential loaded into session vault (masked, never transmitted).");
+      if (this.auth.hasKey) this.console("agent", "info", "Certificate / SSH key loaded (fingerprint elided).");
       await this.burnTokens(800, 200, 700);
       this.findings = this.buildFindings();
       this.log("info", `Loaded ${this.findings.length} candidate checks (+${Object.keys(this.hiddenPool).length} latent) from selected toolsets.`);
@@ -201,7 +207,7 @@
         if (this.aborted) return; await this.gate();
         const ts = D.TOOLSETS.find((t) => t.id === tsId);
         const mod = `Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")}`;
-        this.console("toolset", "cmd", `PS> ${mod} -Target ${D.ORG.forest} -Collect All -OutputFormat JSON`);
+        this.console("toolset", "cmd", `PS> ${mod} -Target ${this.forest} -Collect All -OutputFormat JSON`);
         await sleep(rnd(220, 460) / this.cfg.model.speed);
         if (Math.random() < 0.15) {
           this.console("toolset", "stderr", `${mod} : [WinRM] Connecting to remote server WS12-APP failed: operation timed out.\n    + CategoryInfo: OpenError: (WS12-APP:String) [], PSRemotingTransportException\nRetrying with -SessionOption (SkipCACheck, SkipCNCheck)…`);
@@ -321,7 +327,7 @@
       for (const tsId of this.cfg.toolsets) {
         if (this.aborted) return; await this.gate();
         const ts = D.TOOLSETS.find((t) => t.id === tsId);
-        this.console("toolset", "cmd", `PS> Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")} -Target ${D.ORG.forest} -VerifyOnly`);
+        this.console("toolset", "cmd", `PS> Invoke-PSCA-${ts.name.replace(/[^A-Za-z0-9]/g, "")} -Target ${this.forest} -VerifyOnly`);
         await sleep(rnd(120, 260) / this.cfg.model.speed);
       }
 
@@ -357,10 +363,10 @@
 
     craftPrompt(open) {
       const sample = open.slice(0, 4).map((f) => `  - ${f.id} ${f.title} (${f.attack}) @ ${f.asset}${f.attempts ? "  [prior: " + ((f.history.slice(-2)[0] || {}).note || "") + "]" : ""}`).join("\n");
+      const sys = ((this.prompts && this.prompts.system) || `You are PSCyberAgent, an autonomous AD security remediation agent for {domain}.`).replace(/\{domain\}/g, this.forest);
       return `[POST /v1/messages]  model=${this.cfg.model.name}  max_tokens=4096  temperature=0.2
 
-SYSTEM: You are PSCyberAgent, an autonomous AD security remediation agent for ${D.ORG.name}.
-For each finding return JSON: { risk, business_impact, powershell_remediation, detections:{sigma,yara,nuclei}, attack_path }.
+SYSTEM: ${sys}
 ${this.iteration > 1 ? "Prior-loop residuals and apply errors are attached — refine the remediation accordingly.\n" : ""}
 USER: Weaponized toolset output, ${open.length} open findings:
 ${sample}${open.length > 4 ? `\n  …and ${open.length - 4} more (full JSON attached)` : ""}`;

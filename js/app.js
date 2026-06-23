@@ -27,29 +27,58 @@
   const ICONS = { info: "›", ok: "✓", warn: "!", err: "✗", cmd: "$", find: "◆" };
   const LINE_TYPES = new Set(["info", "ok", "warn", "err", "cmd", "find"]);
   const CHIPS = STAGES.concat([{ id: "__end", label: "Exit" }]);
+  const DEFAULT_PROMPTS = {
+    system: `You are PSCyberAgent, an autonomous AD security remediation agent for {domain}.\nFor each finding return JSON: { risk, business_impact, powershell_remediation, detections:{sigma,yara,nuclei}, attack_path }.\nPrefer idempotent, least-privilege fixes; never weaken existing controls.`,
+    analysis: `Analyze the weaponized toolset output. Identify misconfigurations and vulnerabilities, rate risk (Critical/High/Medium/Low), and map each to a MITRE ATT&CK technique.`,
+    mitigation: `For every finding generate Sigma, YARA and Nuclei detections plus an idempotent PowerShell remediation. Include a red-team attack path for evaluation only.`,
+  };
+  let toolsetsBuilt = false, customCount = 0; const pendingCheck = new Set();
 
   function escapeHtml(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
   function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
 
   /* ---------------- config UI ---------------- */
   function buildToolsets() {
-    const wrap = $("#toolsetList"); wrap.innerHTML = "";
+    const wrap = $("#toolsetList");
+    const prev = new Set($$("#toolsetList input:checked").map((i) => i.value));
+    wrap.innerHTML = "";
     D.TOOLSETS.forEach((t, i) => {
-      const sel = i < 3;
+      const sel = toolsetsBuilt ? (prev.has(t.id) || pendingCheck.has(t.id)) : i < 3;
       const div = document.createElement("label");
       div.className = "tool" + (sel ? " sel" : "");
+      const ref = t.payloadRef && t.payloadRef !== "#" ? `<a href="${t.payloadRef}" target="_blank" rel="noopener">↗ payload ref</a>` : `<span class="tdesc" style="color:var(--accent)">uploaded module</span>`;
       div.innerHTML = `
         <input type="checkbox" value="${t.id}" ${sel ? "checked" : ""}/>
         <div>
           <div class="tname">${t.name} <span class="tcat">${t.category}</span></div>
           <div class="tdesc">${t.desc}</div>
-          <a href="${t.payloadRef}" target="_blank" rel="noopener">↗ payload ref</a>
+          ${ref}
         </div>`;
       const cb = div.querySelector("input");
       cb.addEventListener("change", () => div.classList.toggle("sel", cb.checked));
-      div.querySelector("a").addEventListener("click", (e) => e.stopPropagation());
+      const a = div.querySelector("a"); if (a) a.addEventListener("click", (e) => e.stopPropagation());
       wrap.appendChild(div);
     });
+    pendingCheck.clear(); toolsetsBuilt = true;
+    const fsel = $("#fToolset");
+    if (fsel) { const cur = fsel.value; fsel.innerHTML = `<option value="">All toolsets</option>` + D.TOOLSETS.map((t) => `<option value="${t.name}">${t.name}</option>`).join(""); fsel.value = cur; }
+  }
+  function addCustomToolset(fileName) {
+    customCount++;
+    const id = "custom_" + customCount;
+    const base = (fileName || ("Custom" + customCount)).replace(/\.(ps1|psm1|psd1)$/i, "");
+    const tag = "CUS" + customCount;
+    D.FINDINGS_DB[id] = [
+      { id: `${tag}-01`, title: `Hardcoded secret in ${fileName}`, severity: "High", attack: "T1552.001", asset: fileName,
+        desc: "Static analysis of the uploaded script flagged an embedded plaintext credential.", resolution: "auto", behavior: "auto",
+        oldValue: `$cred = 'P@ssw0rd2024'   # plaintext in ${fileName}`, fixedValue: "credential resolved via Microsoft.PowerShell.SecretManagement vault" },
+      { id: `${tag}-02`, title: `Unsafe Invoke-Expression in ${fileName}`, severity: "Medium", attack: "T1059.001", asset: fileName,
+        desc: "The uploaded script passes external input to Invoke-Expression (code-injection risk).", resolution: "auto", behavior: "flaky",
+        oldValue: "iex $userSuppliedInput", fixedValue: "replaced with parameter binding + allow-list validation" },
+    ];
+    D.RAW_OUTPUT_SAMPLES[id] = `[*] ${base}  (uploaded custom module)\n[+] PSScriptAnalyzer + secret-scan: 2 findings`;
+    D.TOOLSETS.push({ id, name: base, category: "Custom (uploaded)", lang: "PowerShell", payloadRef: "#", entry: `Invoke-${base.replace(/[^A-Za-z0-9]/g, "")}`, desc: `Uploaded script: ${fileName}`, findingsKey: id });
+    pendingCheck.add(id); buildToolsets();
   }
   function buildModels() {
     const sel = $("#modelSelect");
@@ -299,16 +328,28 @@
 
   /* ---------------- controls ---------------- */
   function gatherConfig() {
-    return { toolsets: $$("#toolsetList input:checked").map((i) => i.value), model: D.MODELS.find((m) => m.id === $("#modelSelect").value), maxIter: +$("#maxIter").value, redteam: $("#redteam").checked, autoapply: $("#autoapply").checked };
+    return {
+      toolsets: $$("#toolsetList input:checked").map((i) => i.value),
+      model: D.MODELS.find((m) => m.id === $("#modelSelect").value),
+      maxIter: +$("#maxIter").value, redteam: $("#redteam").checked, autoapply: $("#autoapply").checked,
+      target: { host: $("#cfgHost").value.trim(), domain: $("#cfgDomain").value.trim() || "palaya.net" },
+      auth: { method: $("#cfgAuth").value, user: $("#cfgUser").value.trim(), hasSecret: !!$("#cfgPass").value, hasKey: !!$("#cfgKey").value.trim() },
+      prompts: { system: $("#cfgPromptSystem").value, analysis: $("#cfgPromptAnalysis").value, mitigation: $("#cfgPromptMitigation").value },
+    };
   }
+  function setPromptDefaults() { $("#cfgPromptSystem").value = DEFAULT_PROMPTS.system; $("#cfgPromptAnalysis").value = DEFAULT_PROMPTS.analysis; $("#cfgPromptMitigation").value = DEFAULT_PROMPTS.mitigation; }
   function syncFilterUI() { $("#fSearch").value = filter.search; $("#fSeverity").value = filter.severity; $("#fStatus").value = filter.status; $("#fToolset").value = filter.toolset; }
 
   function init() {
-    buildToolsets(); buildModels(); buildStageStrip();
+    buildToolsets(); buildModels(); buildStageStrip(); setPromptDefaults();
     tf = new window.PSCA_Charts.TimeFilter("#timefilter");
     tf.onSelect = (t, marker) => setScrub(t, marker);
-    $("#fToolset").innerHTML = `<option value="">All toolsets</option>` + D.TOOLSETS.map((t) => `<option value="${t.name}">${t.name}</option>`).join("");
     refreshMetrics(); wire();
+
+    // config: uploads + prompt reset
+    $("#toolUpload").addEventListener("change", (e) => { Array.from(e.target.files || []).forEach((f) => addCustomToolset(f.name)); e.target.value = ""; });
+    $("#keyUpload").addEventListener("change", (e) => { const f = (e.target.files || [])[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $("#cfgKey").value = String(r.result).slice(0, 4000); }; r.readAsText(f); e.target.value = ""; });
+    $("#promptReset").addEventListener("click", (e) => { e.preventDefault(); setPromptDefaults(); });
 
     $("#maxIter").addEventListener("input", (e) => $("#maxIterOut").textContent = e.target.value);
     $("#runBtn").addEventListener("click", () => { const cfg = gatherConfig(); if (!cfg.toolsets.length) { alert("Select at least one PowerShell toolset."); return; } engine.run(cfg); });

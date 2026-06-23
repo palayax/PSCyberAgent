@@ -38,6 +38,9 @@
         <h3>PowerShell Toolsets</h3>
         <p class="hint">Select one or more. Each is wrapped with an agentic harness around its original payload.</p>
         <div id="toolsetList" class="checklist"></div>
+        <label class="upload-btn">＋ Upload tool / script (.ps1, .psm1)
+          <input type="file" id="toolUpload" accept=".ps1,.psm1,.psd1" multiple hidden />
+        </label>
       </section>
 
       <section class="cfg-block">
@@ -46,6 +49,30 @@
         <select id="modelSelect" class="select"></select>
         <div id="modelMeta" class="model-meta"></div>
       </section>
+
+      <details class="cfg-acc">
+        <summary>🎯 Target &amp; Authentication</summary>
+        <label class="fld">IP / Hostname<input id="cfgHost" placeholder="DC01 / 10.0.0.10" /></label>
+        <label class="fld">Domain<input id="cfgDomain" value="palaya.net" /></label>
+        <label class="fld">Auth method
+          <select id="cfgAuth"><option>NTLM</option><option>Kerberos</option><option>Certificate</option><option>SSH key</option></select>
+        </label>
+        <label class="fld">Username<input id="cfgUser" placeholder="svc_admin" autocomplete="off" /></label>
+        <label class="fld">Password / Secret<input id="cfgPass" type="password" placeholder="••••••••" autocomplete="new-password" /></label>
+        <label class="fld">Certificate / SSH key (PEM)
+          <textarea id="cfgKey" rows="3" placeholder="-----BEGIN CERTIFICATE----- ..."></textarea>
+        </label>
+        <label class="upload-btn sm">⤓ Load key / cert file<input type="file" id="keyUpload" accept=".pem,.key,.crt,.cer,.ppk,.pub" hidden /></label>
+        <p class="hint">Secrets stay in the browser — nothing is sent anywhere (simulation).</p>
+      </details>
+
+      <details class="cfg-acc">
+        <summary>📝 LLM Prompts</summary>
+        <label class="fld">System prompt<textarea id="cfgPromptSystem" rows="4"></textarea></label>
+        <label class="fld">Analysis prompt<textarea id="cfgPromptAnalysis" rows="3"></textarea></label>
+        <label class="fld">Mitigation prompt<textarea id="cfgPromptMitigation" rows="3"></textarea></label>
+        <button id="promptReset" class="chip-clear">reset to defaults</button>
+      </details>
 
       <section class="cfg-block">
         <h3>Loop Settings</h3>
@@ -61,13 +88,12 @@
         <button id="pauseBtn" class="btn" disabled>⏸ Pause</button>
         <button id="abortBtn" class="btn danger" disabled>■ Abort</button>
       </div>
-      <p class="disclaimer">⚠️ Simulation only — synthetic data, no commands executed, no live LLM calls. Educational / lab use.</p>
     </aside>
 
     <!-- ===================== Center: pipeline + dashboard ===================== -->
     <section class="center">
       <!-- merged workflow + timeline -->
-      <div class="panel">
+      <div class="panel panel--focus">
         <h2 class="phead"><span>02</span> Workflow &amp; Timeline <small>click a stage for its processes · click the axis to scrub</small> <span id="wfStatus" class="wf-status">idle</span></h2>
         <div id="stageStrip" class="stage-strip"></div>
         <div id="stageDetail" class="stage-detail"></div>
